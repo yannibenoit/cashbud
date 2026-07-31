@@ -1,0 +1,6 @@
+node_modules/
+cashbud.db
+cashbud.db-shm
+cashbud.db-wal
+*.log
+.DS_Store

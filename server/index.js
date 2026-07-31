@@ -1,0 +1,142 @@
+import express from 'express';
+import multer from 'multer';
+import { fileURLToPath } from 'url';
+import { dirname, join } from 'path';
+import db from './db.js';
+import { importCsv } from './import.js';
+import { categorize, CATEGORIES } from './categorize.js';
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const app = express();
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
+
+app.use(express.json());
+app.use(express.static(join(__dirname, '..', 'public')));
+
+// --- Import a bank statement CSV ---
+app.post('/api/import', upload.single('file'), (req, res) => {
+  try {
+    if (!req.file) return res.status(400).json({ error: 'No file uploaded.' });
+    const account = (req.body.account || '').trim();
+    const result = importCsv(req.file.buffer, account);
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+// --- List available months (YYYY-MM) ---
+app.get('/api/months', (req, res) => {
+  const rows = db.prepare(`
+    SELECT substr(date,1,7) AS month, COUNT(*) AS count
+    FROM transactions GROUP BY month ORDER BY month DESC
+  `).all();
+  res.json(rows);
+});
+
+// --- Dashboard summary for a given month (or 'all') ---
+app.get('/api/summary', (req, res) => {
+  const month = req.query.month || 'all';
+  const where = month === 'all' ? '1=1' : `substr(date,1,7) = @month`;
+  const params = month === 'all' ? {} : { month };
+
+  const totals = db.prepare(`
+    SELECT
+      COALESCE(SUM(CASE WHEN amount > 0 THEN amount END), 0) AS income,
+      COALESCE(SUM(CASE WHEN amount < 0 THEN -amount END), 0) AS expenses,
+      COUNT(*) AS count
+    FROM transactions WHERE ${where}
+  `).get(params);
+
+  const byCategory = db.prepare(`
+    SELECT category, SUM(-amount) AS total, COUNT(*) AS count
+    FROM transactions
+    WHERE ${where} AND amount < 0
+    GROUP BY category ORDER BY total DESC
+  `).all(params);
+
+  const trend = db.prepare(`
+    SELECT substr(date,1,7) AS month,
+      COALESCE(SUM(CASE WHEN amount > 0 THEN amount END), 0) AS income,
+      COALESCE(SUM(CASE WHEN amount < 0 THEN -amount END), 0) AS expenses
+    FROM transactions GROUP BY month ORDER BY month ASC
+  `).all();
+
+  const topMerchants = db.prepare(`
+    SELECT description, SUM(-amount) AS total, COUNT(*) AS count
+    FROM transactions
+    WHERE ${where} AND amount < 0
+    GROUP BY description ORDER BY total DESC LIMIT 8
+  `).all(params);
+
+  res.json({
+    month,
+    income: totals.income,
+    expenses: totals.expenses,
+    net: totals.income - totals.expenses,
+    count: totals.count,
+    byCategory,
+    trend,
+    topMerchants,
+  });
+});
+
+// --- List transactions (filterable) ---
+app.get('/api/transactions', (req, res) => {
+  const { month, category, search, limit = 200 } = req.query;
+  const clauses = ['1=1'];
+  const params = {};
+  if (month && month !== 'all') { clauses.push('substr(date,1,7) = @month'); params.month = month; }
+  if (category && category !== 'all') { clauses.push('category = @category'); params.category = category; }
+  if (search) { clauses.push('description LIKE @search'); params.search = `%${search}%`; }
+  params.limit = Math.min(parseInt(limit) || 200, 1000);
+
+  const rows = db.prepare(`
+    SELECT * FROM transactions WHERE ${clauses.join(' AND ')}
+    ORDER BY date DESC, id DESC LIMIT @limit
+  `).all(params);
+  res.json(rows);
+});
+
+// --- Update a transaction's category ---
+app.patch('/api/transactions/:id', (req, res) => {
+  const { category } = req.body;
+  if (!category) return res.status(400).json({ error: 'category required' });
+  db.prepare('UPDATE transactions SET category = ? WHERE id = ?').run(category, req.params.id);
+  res.json({ ok: true });
+});
+
+// --- Delete a transaction ---
+app.delete('/api/transactions/:id', (req, res) => {
+  db.prepare('DELETE FROM transactions WHERE id = ?').run(req.params.id);
+  res.json({ ok: true });
+});
+
+// --- Categories list ---
+app.get('/api/categories', (req, res) => res.json(CATEGORIES));
+
+// --- Rules: create a keyword->category rule and reapply ---
+app.get('/api/rules', (req, res) => {
+  res.json(db.prepare('SELECT * FROM rules ORDER BY id DESC').all());
+});
+app.post('/api/rules', (req, res) => {
+  const { keyword, category, apply } = req.body;
+  if (!keyword || !category) return res.status(400).json({ error: 'keyword and category required' });
+  db.prepare('INSERT INTO rules (keyword, category) VALUES (?, ?)').run(keyword.trim(), category);
+  let updated = 0;
+  if (apply) {
+    const rows = db.prepare("SELECT id, description FROM transactions WHERE description LIKE ?")
+      .all(`%${keyword.trim()}%`);
+    const upd = db.prepare('UPDATE transactions SET category = ? WHERE id = ?');
+    const tx = db.transaction(() => { for (const r of rows) { upd.run(category, r.id); updated++; } });
+    tx();
+  }
+  res.json({ ok: true, updated });
+});
+app.delete('/api/rules/:id', (req, res) => {
+  db.prepare('DELETE FROM rules WHERE id = ?').run(req.params.id);
+  res.json({ ok: true });
+});
+
+const PORT = process.env.PORT || 3000;
+app.listen(PORT, () => console.log(`\n  💰 cashbud running at http://localhost:${PORT}\n`));

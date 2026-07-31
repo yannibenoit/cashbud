@@ -1,0 +1,17 @@
+{
+  "name": "cashbud",
+  "version": "1.0.0",
+  "description": "Import bank statements and analyze your expenses",
+  "type": "module",
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "node --watch server/index.js"
+  },
+  "dependencies": {
+    "better-sqlite3": "^11.3.0",
+    "csv-parse": "^5.5.6",
+    "express": "^4.21.0",
+    "multer": "^1.4.5-lts.1"
+  }
+}

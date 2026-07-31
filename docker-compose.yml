@@ -1,0 +1,14 @@
+services:
+  cashbud:
+    build: .
+    ports:
+      - "3000:3000"
+    volumes:
+      - cashbud-data:/app/data
+    environment:
+      - PORT=3000
+      - DB_PATH=/app/data/cashbud.db
+    restart: unless-stopped
+
+volumes:
+  cashbud-data:
