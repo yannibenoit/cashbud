@@ -33,7 +33,7 @@ nav { display: flex; gap: 6px; }
 .tab:hover { color: var(--text); background: var(--panel-2); }
 .tab.active { color: #fff; background: var(--accent); }
 .month-picker { margin-left: auto; display: flex; align-items: center; gap: 8px; color: var(--muted); }
-select, input[type="text"], input[type="search"] {
+select, input[type="text"], input[type="search"], input[type="email"], input[type="password"] {
   background: var(--panel-2); border: 1px solid var(--border); color: var(--text);
   padding: 8px 10px; border-radius: 8px; font-size: 14px; outline: none;
 }
@@ -101,6 +101,27 @@ main { padding: 24px; max-width: 1200px; margin: 0 auto; }
 .rule-form { display: flex; gap: 10px; align-items: center; margin-bottom: 16px; flex-wrap: wrap; }
 .check { display: flex; align-items: center; gap: 6px; color: var(--muted); }
 .empty { text-align: center; padding: 60px; color: var(--muted); }
+
+.err { color: var(--red); }
+
+.auth-overlay {
+  position: fixed; inset: 0; background: var(--bg);
+  display: flex; align-items: center; justify-content: center; z-index: 100;
+}
+.auth-card {
+  background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius);
+  padding: 32px; width: 340px;
+}
+.auth-card h2 { margin: 0 0 6px; }
+.auth-card .btn { width: 100%; margin-top: 8px; }
+.auth-card .err { margin: 0 0 8px; font-size: 13px; }
+
+.user-info { display: flex; align-items: center; gap: 10px; color: var(--muted); margin-left: 16px; }
+.role-badge {
+  display: inline-block; padding: 2px 8px; border-radius: 6px; font-size: 11px;
+  font-weight: 600; text-transform: uppercase; letter-spacing: 0.5px;
+  background: var(--panel-2); color: var(--muted); vertical-align: middle;
+}
 
 @media (max-width: 800px) {
   .cards { grid-template-columns: repeat(2, 1fr); }

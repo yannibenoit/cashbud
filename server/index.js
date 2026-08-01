@@ -5,16 +5,22 @@ import { dirname, join } from 'path';
 import db from './db.js';
 import { importCsv } from './import.js';
 import { categorize, CATEGORIES } from './categorize.js';
+import { attachUser, requireRole, authRouter } from './auth.js';
+import { usersRouter } from './users.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const app = express();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
 
 app.use(express.json());
+app.use(attachUser);
 app.use(express.static(join(__dirname, '..', 'public')));
 
+app.use('/api', authRouter);
+app.use('/api/users', requireRole('admin'), usersRouter);
+
 // --- Import a bank statement CSV ---
-app.post('/api/import', upload.single('file'), (req, res) => {
+app.post('/api/import', requireRole('editor'), upload.single('file'), (req, res) => {
   try {
     if (!req.file) return res.status(400).json({ error: 'No file uploaded.' });
     const account = (req.body.account || '').trim();
@@ -26,7 +32,7 @@ app.post('/api/import', upload.single('file'), (req, res) => {
 });
 
 // --- List available months (YYYY-MM) ---
-app.get('/api/months', (req, res) => {
+app.get('/api/months', requireRole('viewer'), (req, res) => {
   const rows = db.prepare(`
     SELECT substr(date,1,7) AS month, COUNT(*) AS count
     FROM transactions GROUP BY month ORDER BY month DESC
@@ -35,7 +41,7 @@ app.get('/api/months', (req, res) => {
 });
 
 // --- Dashboard summary for a given month (or 'all') ---
-app.get('/api/summary', (req, res) => {
+app.get('/api/summary', requireRole('viewer'), (req, res) => {
   const month = req.query.month || 'all';
   const where = month === 'all' ? '1=1' : `substr(date,1,7) = @month`;
   const params = month === 'all' ? {} : { month };
@@ -82,7 +88,7 @@ app.get('/api/summary', (req, res) => {
 });
 
 // --- List transactions (filterable) ---
-app.get('/api/transactions', (req, res) => {
+app.get('/api/transactions', requireRole('viewer'), (req, res) => {
   const { month, category, search, limit = 200 } = req.query;
   const clauses = ['1=1'];
   const params = {};
@@ -99,7 +105,7 @@ app.get('/api/transactions', (req, res) => {
 });
 
 // --- Update a transaction's category ---
-app.patch('/api/transactions/:id', (req, res) => {
+app.patch('/api/transactions/:id', requireRole('editor'), (req, res) => {
   const { category } = req.body;
   if (!category) return res.status(400).json({ error: 'category required' });
   db.prepare('UPDATE transactions SET category = ? WHERE id = ?').run(category, req.params.id);
@@ -107,19 +113,19 @@ app.patch('/api/transactions/:id', (req, res) => {
 });
 
 // --- Delete a transaction ---
-app.delete('/api/transactions/:id', (req, res) => {
+app.delete('/api/transactions/:id', requireRole('editor'), (req, res) => {
   db.prepare('DELETE FROM transactions WHERE id = ?').run(req.params.id);
   res.json({ ok: true });
 });
 
 // --- Categories list ---
-app.get('/api/categories', (req, res) => res.json(CATEGORIES));
+app.get('/api/categories', requireRole('viewer'), (req, res) => res.json(CATEGORIES));
 
 // --- Rules: create a keyword->category rule and reapply ---
-app.get('/api/rules', (req, res) => {
+app.get('/api/rules', requireRole('viewer'), (req, res) => {
   res.json(db.prepare('SELECT * FROM rules ORDER BY id DESC').all());
 });
-app.post('/api/rules', (req, res) => {
+app.post('/api/rules', requireRole('editor'), (req, res) => {
   const { keyword, category, apply } = req.body;
   if (!keyword || !category) return res.status(400).json({ error: 'keyword and category required' });
   db.prepare('INSERT INTO rules (keyword, category) VALUES (?, ?)').run(keyword.trim(), category);
@@ -133,7 +139,7 @@ app.post('/api/rules', (req, res) => {
   }
   res.json({ ok: true, updated });
 });
-app.delete('/api/rules/:id', (req, res) => {
+app.delete('/api/rules/:id', requireRole('editor'), (req, res) => {
   db.prepare('DELETE FROM rules WHERE id = ?').run(req.params.id);
   res.json({ ok: true });
 });

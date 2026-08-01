@@ -8,6 +8,37 @@
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
 </head>
 <body>
+  <div id="authOverlay" class="auth-overlay hidden">
+    <div class="auth-card" id="setupView">
+      <h2>💰 Welcome to cashbud</h2>
+      <p class="muted">Create the admin account to get started.</p>
+      <label class="field">Email
+        <input type="email" id="setupEmail" autocomplete="username" />
+      </label>
+      <label class="field">Password
+        <input type="password" id="setupPassword" autocomplete="new-password" />
+      </label>
+      <label class="field">Confirm password
+        <input type="password" id="setupPasswordConfirm" autocomplete="new-password" />
+      </label>
+      <p class="err hidden" id="setupError"></p>
+      <button id="setupBtn" class="btn">Create admin account</button>
+    </div>
+    <div class="auth-card hidden" id="loginView">
+      <h2>💰 cashbud</h2>
+      <p class="muted">Sign in to continue.</p>
+      <label class="field">Email
+        <input type="email" id="loginEmail" autocomplete="username" />
+      </label>
+      <label class="field">Password
+        <input type="password" id="loginPassword" autocomplete="current-password" />
+      </label>
+      <p class="err hidden" id="loginError"></p>
+      <button id="loginBtn" class="btn">Log in</button>
+    </div>
+  </div>
+
+  <div id="appRoot" class="hidden">
   <header class="topbar">
     <div class="brand">💰 <span>cashbud</span></div>
     <nav id="nav">
@@ -15,10 +46,15 @@
       <button class="tab" data-view="transactions">Transactions</button>
       <button class="tab" data-view="import">Import</button>
       <button class="tab" data-view="rules">Rules</button>
+      <button class="tab" data-view="users" id="usersTab" hidden>Users</button>
     </nav>
     <div class="month-picker">
       <label>Period</label>
       <select id="monthSelect"></select>
+    </div>
+    <div class="user-info">
+      <span id="meLabel"></span>
+      <button id="logoutBtn" class="link">Log out</button>
     </div>
   </header>
 
@@ -90,7 +126,7 @@
         <h3>Categorization rules</h3>
         <p class="muted">When a transaction description contains a keyword, it's assigned the chosen category.
           Your rules override the built-in ones.</p>
-        <div class="rule-form">
+        <div class="rule-form" id="ruleFormPanel">
           <input type="text" id="ruleKeyword" placeholder="Keyword, e.g. NETFLIX" />
           <select id="ruleCategory"></select>
           <label class="check"><input type="checkbox" id="ruleApply" checked /> apply to existing</label>
@@ -99,7 +135,29 @@
         <table class="mini-table" id="rulesTable"><tbody></tbody></table>
       </div>
     </section>
+
+    <!-- USERS (admin only) -->
+    <section id="view-users" class="view">
+      <div class="panel narrow">
+        <h3>Users</h3>
+        <p class="muted">Add teammates and choose what they can do. Viewers can look but not touch; Editors can
+          import statements and manage transactions/rules; Admins can also manage users.</p>
+        <div class="rule-form">
+          <input type="email" id="newUserEmail" placeholder="Email" />
+          <input type="password" id="newUserPassword" placeholder="Password (min 8 chars)" />
+          <select id="newUserRole">
+            <option value="viewer">Viewer</option>
+            <option value="editor">Editor</option>
+            <option value="admin">Admin</option>
+          </select>
+          <button id="addUserBtn" class="btn">Add user</button>
+        </div>
+        <p class="err hidden" id="usersError"></p>
+        <table class="mini-table" id="usersTable"><tbody></tbody></table>
+      </div>
+    </section>
   </main>
+  </div>
 
   <script src="app.js"></script>
 </body>
