@@ -8,7 +8,17 @@ services:
     environment:
       - PORT=3000
       - DB_PATH=/app/data/cashbud.db
+      - OCR_SERVICE_URL=http://ocr:5001
+    depends_on:
+      - ocr
+    restart: unless-stopped
+
+  ocr:
+    build: ./ocr-service
+    volumes:
+      - ocr-models:/root/.paddleocr
     restart: unless-stopped
 
 volumes:
   cashbud-data:
+  ocr-models:

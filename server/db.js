@@ -34,6 +34,10 @@ db.exec(`
     email         TEXT NOT NULL UNIQUE COLLATE NOCASE,
     password_hash TEXT NOT NULL,
     role          TEXT NOT NULL CHECK(role IN ('viewer','editor','admin')),
+    first_name    TEXT DEFAULT '',
+    last_name     TEXT DEFAULT '',
+    avatar        TEXT DEFAULT '',
+    google_id     TEXT UNIQUE,
     created_at    TEXT DEFAULT (datetime('now'))
   );
 
@@ -49,6 +53,47 @@ db.exec(`
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
   );
+
+  CREATE TABLE IF NOT EXISTS accounts (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    identifier TEXT NOT NULL UNIQUE,
+    name       TEXT NOT NULL,
+    bank       TEXT DEFAULT '',
+    created_at TEXT DEFAULT (datetime('now'))
+  );
+
+  CREATE TABLE IF NOT EXISTS purchases (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    shop_name   TEXT NOT NULL DEFAULT '',
+    date        TEXT,
+    total       REAL,
+    raw_text    TEXT DEFAULT '',
+    source_type TEXT DEFAULT '',
+    created_at  TEXT DEFAULT (datetime('now'))
+  );
+
+  CREATE TABLE IF NOT EXISTS purchase_items (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    purchase_id INTEGER NOT NULL REFERENCES purchases(id) ON DELETE CASCADE,
+    description TEXT NOT NULL,
+    category    TEXT NOT NULL DEFAULT 'Uncategorized',
+    price       REAL NOT NULL DEFAULT 0,
+    quantity    REAL NOT NULL DEFAULT 1
+  );
+  CREATE INDEX IF NOT EXISTS idx_purchase_items_purchase ON purchase_items(purchase_id);
 `);
+
+// Migration: accounts.bank was added after the initial accounts table shipped.
+try { db.exec("ALTER TABLE accounts ADD COLUMN bank TEXT DEFAULT ''"); } catch { /* column already exists */ }
+
+// Migration: users profile fields + Google linkage, added after the initial users table shipped.
+for (const stmt of [
+  "ALTER TABLE users ADD COLUMN first_name TEXT DEFAULT ''",
+  "ALTER TABLE users ADD COLUMN last_name TEXT DEFAULT ''",
+  "ALTER TABLE users ADD COLUMN avatar TEXT DEFAULT ''",
+  "ALTER TABLE users ADD COLUMN google_id TEXT UNIQUE",
+]) {
+  try { db.exec(stmt); } catch { /* column already exists */ }
+}
 
 export default db;

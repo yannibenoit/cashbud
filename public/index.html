@@ -12,6 +12,13 @@
     <div class="auth-card" id="setupView">
       <h2>💰 Welcome to cashbud</h2>
       <p class="muted">Create the admin account to get started.</p>
+      <p class="err hidden" id="authQueryError"></p>
+      <a href="/api/auth/google/start" class="btn btn-ghost hidden" id="setupGoogleBtn">Continue with Google</a>
+      <div class="auth-divider hidden" id="setupDivider">or</div>
+      <div class="rule-form" style="margin-bottom:0">
+        <label class="field" style="flex:1"><input type="text" id="setupFirstName" placeholder="First name" /></label>
+        <label class="field" style="flex:1"><input type="text" id="setupLastName" placeholder="Last name" /></label>
+      </div>
       <label class="field">Email
         <input type="email" id="setupEmail" autocomplete="username" />
       </label>
@@ -27,6 +34,9 @@
     <div class="auth-card hidden" id="loginView">
       <h2>💰 cashbud</h2>
       <p class="muted">Sign in to continue.</p>
+      <p class="err hidden" id="authQueryError2"></p>
+      <a href="/api/auth/google/start" class="btn btn-ghost hidden" id="loginGoogleBtn">Continue with Google</a>
+      <div class="auth-divider hidden" id="loginDivider">or</div>
       <label class="field">Email
         <input type="email" id="loginEmail" autocomplete="username" />
       </label>
@@ -46,14 +56,17 @@
       <button class="tab" data-view="transactions">Transactions</button>
       <button class="tab" data-view="import">Import</button>
       <button class="tab" data-view="rules">Rules</button>
+      <button class="tab" data-view="purchases">Purchases</button>
       <button class="tab" data-view="users" id="usersTab" hidden>Users</button>
     </nav>
     <div class="month-picker">
       <label>Period</label>
       <select id="monthSelect"></select>
+      <button id="privacyToggle" class="icon-btn" title="Toggle privacy mode (blur amounts)">🔓</button>
     </div>
     <div class="user-info">
       <span id="meLabel"></span>
+      <button id="profileAvatarBtn" class="avatar" title="Your profile"></button>
       <button id="logoutBtn" class="link">Log out</button>
     </div>
   </header>
@@ -62,10 +75,10 @@
     <!-- DASHBOARD -->
     <section id="view-dashboard" class="view active">
       <div class="cards">
-        <div class="card income"><span class="label">Income</span><span class="value" id="statIncome">—</span></div>
-        <div class="card expense"><span class="label">Expenses</span><span class="value" id="statExpenses">—</span></div>
-        <div class="card net"><span class="label">Net</span><span class="value" id="statNet">—</span></div>
-        <div class="card"><span class="label">Transactions</span><span class="value" id="statCount">—</span></div>
+        <div class="card income"><span class="label">📈 Income</span><span class="value" id="statIncome">—</span></div>
+        <div class="card expense"><span class="label">📉 Expenses</span><span class="value" id="statExpenses">—</span></div>
+        <div class="card net"><span class="label">⚖️ Net</span><span class="value" id="statNet">—</span></div>
+        <div class="card"><span class="label">🧾 Transactions</span><span class="value" id="statCount">—</span></div>
       </div>
 
       <div class="grid">
@@ -105,18 +118,118 @@
 
     <!-- IMPORT -->
     <section id="view-import" class="view">
-      <div class="panel narrow">
-        <h3>Import bank statement</h3>
-        <p class="muted">Upload a CSV export from your bank. cashbud auto-detects date, description
-          and amount columns, and categorizes each transaction. Duplicates are skipped automatically.</p>
-        <div id="dropzone" class="dropzone">
-          <input type="file" id="fileInput" accept=".csv,text/csv" hidden />
-          <p>Drag &amp; drop a CSV here, or <button class="link" id="browseBtn">browse</button></p>
+      <nav class="subnav" id="importSubnav">
+        <button class="tab active" data-import-sub="bank">🏦 Bank statement</button>
+        <button class="tab" data-import-sub="receipt">🧾 Purchase receipt</button>
+      </nav>
+
+      <div id="importSub-bank" class="import-sub">
+        <div class="panel narrow">
+          <h3>Import bank statement</h3>
+          <p class="muted">Upload a CSV export from your bank. cashbud guesses the date, description
+            and amount columns and lets you confirm or fix the mapping against a preview before importing.
+            Each transaction is categorized automatically and duplicates are skipped.</p>
+          <div id="dropzone" class="dropzone">
+            <input type="file" id="fileInput" accept=".csv,text/csv" hidden />
+            <p>Drag &amp; drop a CSV here, or <button class="link" id="browseBtn">browse</button></p>
+          </div>
+          <label class="field">Account
+            <select id="accountSelect"><option value="">No account</option></select>
+          </label>
+          <div id="importResult" class="import-result"></div>
         </div>
-        <label class="field">Account label (optional)
-          <input type="text" id="accountInput" placeholder="e.g. Chase Checking" />
-        </label>
-        <div id="importResult" class="import-result"></div>
+
+        <div class="panel hidden" id="mappingPanel">
+          <h3>Map columns</h3>
+          <p class="muted">cashbud guessed which columns to use — check them against the preview below and adjust
+            if anything looks wrong.</p>
+          <div class="rule-form" style="margin-bottom:10px">
+            <label class="field">Date column
+              <select id="mapDateCol"></select>
+            </label>
+            <label class="field">Description column
+              <select id="mapDescCol"><option value="">(none)</option></select>
+            </label>
+            <label class="field">Amount format
+              <select id="mapAmountMode">
+                <option value="single">Single amount column</option>
+                <option value="split">Separate debit / credit columns</option>
+              </select>
+            </label>
+          </div>
+          <div class="rule-form" style="margin-bottom:10px" id="mapAmountSingleRow">
+            <label class="field">Amount column
+              <select id="mapAmountCol"></select>
+            </label>
+          </div>
+          <div class="rule-form hidden" style="margin-bottom:10px" id="mapAmountSplitRow">
+            <label class="field">Debit column
+              <select id="mapDebitCol"><option value="">(none)</option></select>
+            </label>
+            <label class="field">Credit column
+              <select id="mapCreditCol"><option value="">(none)</option></select>
+            </label>
+          </div>
+          <div class="table-scroll">
+            <table class="mini-table" id="mapPreviewTable"><thead></thead><tbody></tbody></table>
+          </div>
+          <p class="err hidden" id="mappingError"></p>
+          <div class="modal-actions" style="margin-top:16px">
+            <button id="mappingCancelBtn" class="btn btn-ghost">Cancel</button>
+            <button id="mappingConfirmBtn" class="btn">Import with these columns</button>
+          </div>
+        </div>
+
+        <div class="panel narrow" id="accountsPanel">
+          <h3>Accounts</h3>
+          <p class="muted">Create an account for each bank or card so imported statements can be tied to one.</p>
+          <div class="rule-form" id="accountFormPanel">
+            <input type="text" id="newAccountName" placeholder="Name, e.g. Chase Checking" />
+            <select id="newAccountBank"><option value="">Bank (optional)</option></select>
+            <input type="text" id="newAccountIdentifier" placeholder="Identifier (optional)" />
+            <button id="addAccountBtn" class="btn">Add account</button>
+          </div>
+          <p class="err hidden" id="accountsError"></p>
+          <table class="mini-table" id="accountsTable"><tbody></tbody></table>
+        </div>
+      </div>
+
+      <div id="importSub-receipt" class="import-sub hidden">
+        <div class="panel narrow" id="receiptUploadPanel">
+          <h3>Import a receipt</h3>
+          <p class="muted">Upload a PDF or a photo of a paper receipt. cashbud reads the shop, date, total and
+            line items automatically (using OCR for photos and scanned PDFs) — review and fix anything before saving.</p>
+          <div id="receiptDropzone" class="dropzone">
+            <input type="file" id="receiptFileInput" accept=".pdf,.png,.jpg,.jpeg,.webp" hidden />
+            <p>Drag &amp; drop a receipt here, or <button class="link" id="receiptBrowseBtn">browse</button></p>
+          </div>
+          <p class="muted hidden" id="receiptExtracting"><span class="spinner"></span> Reading receipt… this can take up to a minute for photos.</p>
+          <p class="err hidden" id="receiptError"></p>
+        </div>
+
+        <div class="panel narrow hidden" id="receiptReviewPanel">
+          <h3>Review before saving</h3>
+          <p class="muted" id="receiptSourceNote"></p>
+          <div class="rule-form" style="margin-bottom:10px">
+            <label class="field" style="flex:1">Shop name<input type="text" id="reviewShopName" /></label>
+            <label class="field">Date<input type="date" id="reviewDate" /></label>
+            <label class="field">Total<input type="number" step="0.01" id="reviewTotal" /></label>
+          </div>
+          <table class="mini-table" id="reviewItemsTable">
+            <thead><tr><th>Description</th><th>Category</th><th class="right">Price</th><th></th></tr></thead>
+            <tbody></tbody>
+          </table>
+          <button id="reviewAddItemBtn" class="link">+ Add item</button>
+          <details id="reviewRawTextDetails" class="raw-text-details hidden">
+            <summary>View extracted text</summary>
+            <pre id="reviewRawText" class="raw-text"></pre>
+          </details>
+          <p class="err hidden" id="reviewError"></p>
+          <div class="modal-actions" style="margin-top:16px">
+            <button id="reviewCancelBtn" class="btn btn-ghost">Discard</button>
+            <button id="reviewSaveBtn" class="btn">Save purchase</button>
+          </div>
+        </div>
       </div>
     </section>
 
@@ -133,6 +246,15 @@
           <button id="addRuleBtn" class="btn">Add rule</button>
         </div>
         <table class="mini-table" id="rulesTable"><tbody></tbody></table>
+      </div>
+    </section>
+
+    <!-- PURCHASES -->
+    <section id="view-purchases" class="view">
+      <div class="panel narrow">
+        <h3>Purchases</h3>
+        <p class="muted">Saved receipts. <a href="#" data-view="import" data-import-sub="receipt" class="link">Import a new one</a>.</p>
+        <table class="mini-table" id="purchasesTable"><tbody></tbody></table>
       </div>
     </section>
 
@@ -158,6 +280,65 @@
     </section>
   </main>
   </div>
+
+  <div id="confirmOverlay" class="modal-overlay hidden">
+    <div class="modal-card">
+      <p id="confirmMessage"></p>
+      <div class="modal-actions">
+        <button id="confirmCancel" class="btn btn-ghost">Cancel</button>
+        <button id="confirmOk" class="btn btn-danger">Delete</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="profileOverlay" class="modal-overlay hidden">
+    <div class="modal-card">
+      <h3 style="margin:0 0 16px">My profile</h3>
+      <div class="profile-header">
+        <span class="avatar lg" id="profileAvatarPreview"></span>
+        <div class="profile-actions-row">
+          <input type="file" id="profileAvatarFile" accept="image/png,image/jpeg,image/webp,image/gif" />
+          <button id="profileAvatarReset" class="link">Use random icon</button>
+        </div>
+      </div>
+      <div class="rule-form" style="margin-bottom:10px">
+        <label class="field" style="flex:1"><input type="text" id="profileFirstName" placeholder="First name" /></label>
+        <label class="field" style="flex:1"><input type="text" id="profileLastName" placeholder="Last name" /></label>
+      </div>
+      <label class="field">New password (leave blank to keep current)
+        <input type="password" id="profilePassword" placeholder="Min 8 characters" autocomplete="new-password" />
+      </label>
+      <p class="err hidden" id="profileError"></p>
+      <div class="modal-actions">
+        <button id="profileCancel" class="btn btn-ghost">Close</button>
+        <button id="profileSave" class="btn">Save</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="purchaseDetailOverlay" class="modal-overlay hidden">
+    <div class="modal-card" style="width:520px">
+      <div class="rule-form" style="margin-bottom:10px">
+        <label class="field" style="flex:1">Shop<input type="text" id="detailShopName" /></label>
+        <label class="field">Date<input type="date" id="detailDate" /></label>
+      </div>
+      <table class="mini-table" id="detailItemsTable">
+        <thead><tr><th>Description</th><th>Category</th><th class="right">Price</th><th></th></tr></thead>
+        <tbody></tbody>
+      </table>
+      <div class="rule-form" style="margin-top:10px">
+        <input type="text" id="detailNewItemDesc" placeholder="Item description" />
+        <input type="number" step="0.01" id="detailNewItemPrice" placeholder="Price" style="width:90px" />
+        <button id="detailAddItemBtn" class="btn btn-ghost">Add item</button>
+      </div>
+      <p class="err hidden" id="detailError"></p>
+      <div class="modal-actions">
+        <button id="detailCloseBtn" class="btn">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toastContainer" class="toast-container"></div>
 
   <script src="app.js"></script>
 </body>

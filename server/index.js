@@ -3,14 +3,21 @@ import multer from 'multer';
 import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
 import db from './db.js';
-import { importCsv } from './import.js';
+import { importCsv, previewCsv } from './import.js';
 import { categorize, CATEGORIES } from './categorize.js';
 import { attachUser, requireRole, authRouter } from './auth.js';
 import { usersRouter } from './users.js';
+import { purchasesRouter } from './purchases.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const app = express();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
+
+const FR_BANKS = [
+  'BNP Paribas', 'Société Générale', 'Crédit Agricole', 'LCL', 'Banque Populaire',
+  "Caisse d'Épargne", 'Crédit Mutuel', 'La Banque Postale', 'CIC', 'Boursorama Banque',
+  'Hello bank!', 'Fortuneo', 'ING France', 'Revolut', 'N26', 'Monabanq', 'Autre',
+];
 
 app.use(express.json());
 app.use(attachUser);
@@ -18,17 +25,67 @@ app.use(express.static(join(__dirname, '..', 'public')));
 
 app.use('/api', authRouter);
 app.use('/api/users', requireRole('admin'), usersRouter);
+app.use('/api/purchases', purchasesRouter);
 
 // --- Import a bank statement CSV ---
+
+// Wizard step 1: parse the file and return headers, a data preview, and an
+// auto-detected column mapping — nothing is imported yet.
+app.post('/api/import/preview', requireRole('editor'), upload.single('file'), (req, res) => {
+  try {
+    if (!req.file) return res.status(400).json({ error: 'No file uploaded.' });
+    res.json(previewCsv(req.file.buffer));
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+// Wizard step 2: import using the mapping the user confirmed (or adjusted).
 app.post('/api/import', requireRole('editor'), upload.single('file'), (req, res) => {
   try {
     if (!req.file) return res.status(400).json({ error: 'No file uploaded.' });
-    const account = (req.body.account || '').trim();
-    const result = importCsv(req.file.buffer, account);
+    let account = '';
+    if (req.body.account_id) {
+      const acc = db.prepare('SELECT name FROM accounts WHERE id = ?').get(req.body.account_id);
+      if (!acc) return res.status(400).json({ error: 'Unknown account.' });
+      account = acc.name;
+    }
+    const mapping = req.body.date_col ? {
+      dateCol: req.body.date_col || null,
+      descCol: req.body.desc_col || null,
+      amountCol: req.body.amount_col || null,
+      debitCol: req.body.debit_col || null,
+      creditCol: req.body.credit_col || null,
+    } : null;
+    const result = importCsv(req.file.buffer, account, mapping);
     res.json(result);
   } catch (err) {
     res.status(400).json({ error: err.message });
   }
+});
+
+// --- Accounts ---
+app.get('/api/banks', requireRole('viewer'), (req, res) => res.json(FR_BANKS));
+
+app.get('/api/accounts', requireRole('viewer'), (req, res) => {
+  res.json(db.prepare('SELECT * FROM accounts ORDER BY name ASC').all());
+});
+app.post('/api/accounts', requireRole('editor'), (req, res) => {
+  const { name, bank } = req.body;
+  if (!name || !name.trim()) return res.status(400).json({ error: 'name required' });
+  if (bank && !FR_BANKS.includes(bank)) return res.status(400).json({ error: 'Invalid bank.' });
+  const identifier = (req.body.identifier || name).trim().toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  if (!identifier) return res.status(400).json({ error: 'identifier required' });
+  const existing = db.prepare('SELECT id FROM accounts WHERE identifier = ?').get(identifier);
+  if (existing) return res.status(409).json({ error: 'An account with that identifier already exists.' });
+  const info = db.prepare('INSERT INTO accounts (identifier, name, bank) VALUES (?, ?, ?)')
+    .run(identifier, name.trim(), (bank || '').trim());
+  res.json({ id: info.lastInsertRowid, identifier, name: name.trim(), bank: (bank || '').trim() });
+});
+app.delete('/api/accounts/:id', requireRole('editor'), (req, res) => {
+  db.prepare('DELETE FROM accounts WHERE id = ?').run(req.params.id);
+  res.json({ ok: true });
 });
 
 // --- List available months (YYYY-MM) ---

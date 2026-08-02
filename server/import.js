@@ -77,7 +77,7 @@ function detectDelimiter(text) {
   return Object.entries(counts).sort((a, b) => b[1] - a[1])[0][0];
 }
 
-export function importCsv(buffer, account = '') {
+function parseRecords(buffer) {
   const text = buffer.toString('utf8').replace(/^\uFEFF/, '');
   const records = parse(text, {
     columns: true,
@@ -86,15 +86,47 @@ export function importCsv(buffer, account = '') {
     trim: true,
     delimiter: detectDelimiter(text),
   });
-
   if (!records.length) throw new Error('No rows found in CSV.');
+  return records;
+}
 
+function detectMapping(headers) {
+  return {
+    dateCol: findColumn(headers, FIELD_ALIASES.date),
+    descCol: findColumn(headers, FIELD_ALIASES.description),
+    amountCol: findColumn(headers, FIELD_ALIASES.amount),
+    debitCol: findColumn(headers, FIELD_ALIASES.debit),
+    creditCol: findColumn(headers, FIELD_ALIASES.credit),
+  };
+}
+
+// Column-mapping wizard step: parse the file and return headers, a preview
+// of the first rows, and an auto-detected mapping the user can confirm or
+// override before anything is actually imported.
+export function previewCsv(buffer) {
+  const records = parseRecords(buffer);
   const headers = Object.keys(records[0]);
-  const dateCol = findColumn(headers, FIELD_ALIASES.date);
-  const descCol = findColumn(headers, FIELD_ALIASES.description);
-  const amountCol = findColumn(headers, FIELD_ALIASES.amount);
-  const debitCol = findColumn(headers, FIELD_ALIASES.debit);
-  const creditCol = findColumn(headers, FIELD_ALIASES.credit);
+  return {
+    headers,
+    rows: records.slice(0, 8),
+    total: records.length,
+    suggested: detectMapping(headers),
+  };
+}
+
+export function importCsv(buffer, account = '', mapping = null) {
+  const records = parseRecords(buffer);
+  const headers = Object.keys(records[0]);
+
+  const detected = detectMapping(headers);
+  const overrides = mapping
+    ? Object.fromEntries(Object.entries(mapping).filter(([, v]) => v !== undefined))
+    : {};
+  const { dateCol, descCol, amountCol, debitCol, creditCol } = { ...detected, ...overrides };
+
+  for (const [label, col] of Object.entries({ dateCol, descCol, amountCol, debitCol, creditCol })) {
+    if (col && !headers.includes(col)) throw new Error(`Mapped ${label} "${col}" is not a column in this file.`);
+  }
 
   if (!dateCol) throw new Error(`Could not find a date column. Headers: ${headers.join(', ')}`);
   if (!amountCol && !debitCol && !creditCol) {
