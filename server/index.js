@@ -4,10 +4,11 @@ import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
 import db from './db.js';
 import { importCsv, previewCsv } from './import.js';
-import { categorize, CATEGORIES } from './categorize.js';
+import { categorize, CATEGORIES, PURCHASE_CATEGORIES } from './categorize.js';
 import { attachUser, requireRole, authRouter } from './auth.js';
 import { usersRouter } from './users.js';
 import { purchasesRouter } from './purchases.js';
+import { budgetsRouter, checkAndAlertBudgets } from './budgets.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -26,6 +27,7 @@ app.use(express.static(join(__dirname, '..', 'public')));
 app.use('/api', authRouter);
 app.use('/api/users', requireRole('admin'), usersRouter);
 app.use('/api/purchases', purchasesRouter);
+app.use('/api/budgets', budgetsRouter);
 
 // --- Import a bank statement CSV ---
 
@@ -54,14 +56,19 @@ app.post('/api/import', requireRole('editor'), upload.single('file'), (req, res)
       dateCol: req.body.date_col || null,
       descCol: req.body.desc_col || null,
       amountCol: req.body.amount_col || null,
-      debitCol: req.body.debit_col || null,
-      creditCol: req.body.credit_col || null,
     } : null;
-    const result = importCsv(req.file.buffer, account, mapping);
+    const result = importCsv(req.file.buffer, account, mapping, req.file.originalname);
     res.json(result);
+    checkAndAlertBudgets().catch((err) => console.error('[budgets] alert sweep failed:', err));
   } catch (err) {
     res.status(400).json({ error: err.message });
   }
+});
+
+// --- Import history ---
+app.get('/api/imports', requireRole('viewer'), (req, res) => {
+  const rows = db.prepare('SELECT * FROM import_log ORDER BY id DESC LIMIT 100').all();
+  res.json(rows);
 });
 
 // --- Accounts ---
@@ -167,16 +174,19 @@ app.patch('/api/transactions/:id', requireRole('editor'), (req, res) => {
   if (!category) return res.status(400).json({ error: 'category required' });
   db.prepare('UPDATE transactions SET category = ? WHERE id = ?').run(category, req.params.id);
   res.json({ ok: true });
+  checkAndAlertBudgets().catch((err) => console.error('[budgets] alert sweep failed:', err));
 });
 
 // --- Delete a transaction ---
 app.delete('/api/transactions/:id', requireRole('editor'), (req, res) => {
   db.prepare('DELETE FROM transactions WHERE id = ?').run(req.params.id);
   res.json({ ok: true });
+  checkAndAlertBudgets().catch((err) => console.error('[budgets] alert sweep failed:', err));
 });
 
 // --- Categories list ---
 app.get('/api/categories', requireRole('viewer'), (req, res) => res.json(CATEGORIES));
+app.get('/api/purchase-categories', requireRole('viewer'), (req, res) => res.json(PURCHASE_CATEGORIES));
 
 // --- Rules: create a keyword->category rule and reapply ---
 app.get('/api/rules', requireRole('viewer'), (req, res) => {
@@ -195,6 +205,7 @@ app.post('/api/rules', requireRole('editor'), (req, res) => {
     tx();
   }
   res.json({ ok: true, updated });
+  if (updated > 0) checkAndAlertBudgets().catch((err) => console.error('[budgets] alert sweep failed:', err));
 });
 app.delete('/api/rules/:id', requireRole('editor'), (req, res) => {
   db.prepare('DELETE FROM rules WHERE id = ?').run(req.params.id);

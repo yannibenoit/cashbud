@@ -14,9 +14,10 @@ const fmt = (n) => new Intl.NumberFormat(undefined, { style: 'currency', currenc
 const fmtMonth = (m) => m === 'all' ? 'All time'
   : new Date(m + '-01').toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
 
-let state = { month: 'all', categories: [] };
+let state = { month: 'all', categories: [], purchaseCategories: [] };
 let charts = {};
 let currentUser = null;
+let emailAlertsEnabled = false;
 
 // ---------- Auth-aware fetch ----------
 // Wraps fetch for API calls made after login; if the session has expired
@@ -84,6 +85,7 @@ function avatarHtml(user, size = '') {
 
 async function checkAuth() {
   const data = await fetch('/api/me').then((r) => r.json());
+  emailAlertsEnabled = !!data.emailAlertsEnabled;
 
   for (const id of ['setupGoogleBtn', 'loginGoogleBtn', 'setupDivider', 'loginDivider']) {
     $(`#${id}`).classList.toggle('hidden', !data.googleEnabled);
@@ -165,6 +167,9 @@ function openProfileModal() {
   $('#profilePassword').value = '';
   $('#profileAvatarFile').value = '';
   $('#profileAvatarPreview').innerHTML = avatarContent(currentUser);
+  $('#profileNotifyEmail').checked = !!currentUser.notify_email;
+  $('#profileNotifyEmail').disabled = !emailAlertsEnabled;
+  $('#notifyEmailDisabledNote').classList.toggle('hidden', emailAlertsEnabled);
   $('#profileError').classList.add('hidden');
   $('#profileOverlay').classList.remove('hidden');
 }
@@ -205,12 +210,14 @@ $('#profileSave').addEventListener('click', async () => {
   const first_name = $('#profileFirstName').value.trim();
   const last_name = $('#profileLastName').value.trim();
   const password = $('#profilePassword').value;
+  const notify_email = $('#profileNotifyEmail').checked;
 
   const res = await api('/api/me', { method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ first_name, last_name }) });
+    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ first_name, last_name, notify_email }) });
   if (!res.ok) { const d = await res.json(); err.textContent = d.error || 'Could not save profile.'; err.classList.remove('hidden'); return; }
   currentUser.first_name = first_name;
   currentUser.last_name = last_name;
+  currentUser.notify_email = notify_email;
 
   if (password) {
     const pRes = await api('/api/me/password', { method: 'PATCH',
@@ -231,9 +238,10 @@ function switchView(view) {
   $$('.tab').forEach((t) => t.classList.toggle('active', t.dataset.view === view));
   $$('.view').forEach((v) => v.classList.toggle('active', v.id === `view-${view}`));
   if (view === 'transactions') loadTransactions();
-  if (view === 'import') { loadAccounts(); switchImportSub('bank'); }
+  if (view === 'import') { loadAccounts(); loadImports(); switchImportSub('bank'); }
   if (view === 'rules') loadRules();
   if (view === 'purchases') loadPurchases();
+  if (view === 'budgets') loadBudgets();
   if (view === 'users') loadUsers();
 }
 document.addEventListener('click', (e) => {
@@ -359,7 +367,7 @@ function tableLoading(sel, colspan = 3) {
 
 // ---------- Transactions ----------
 async function loadTransactions() {
-  tableLoading('.tx-table', 5);
+  tableLoading('.tx-table', 6);
   const params = new URLSearchParams({ month: state.month });
   const search = $('#txSearch').value.trim();
   const cat = $('#txCategory').value;
@@ -370,12 +378,13 @@ async function loadTransactions() {
   const opts = (sel) => state.categories.map((c) => `<option ${c === sel ? 'selected' : ''}>${c}</option>`).join('');
   $('#txBody').innerHTML = rows.map((t) => `
     <tr data-id="${t.id}">
+      <td class="muted" data-label="Account">${t.account || ''}</td>
       <td class="muted" data-label="Date">${t.date}</td>
       <td data-label="Description" title="${t.description}">${trunc(t.description, 48)}</td>
       <td data-label="Category">${canEdit ? `<select class="cat-select">${opts(t.category)}</select>` : t.category}</td>
       <td class="right ${t.amount < 0 ? 'amt-neg' : 'amt-pos'}" data-label="Amount">${fmt(t.amount)}</td>
       <td class="right" data-label="">${canEdit ? '<button class="del-btn" title="Delete">×</button>' : ''}</td>
-    </tr>`).join('') || `<tr><td colspan="5" class="table-empty">No transactions</td></tr>`;
+    </tr>`).join('') || `<tr><td colspan="6" class="table-empty">No transactions</td></tr>`;
 }
 $('#txSearch').addEventListener('input', debounce(loadTransactions, 250));
 $('#txCategory').addEventListener('change', loadTransactions);
@@ -435,14 +444,15 @@ async function previewFile(file) {
     box.innerHTML = '';
     importState = { file, headers: data.headers, rows: data.rows, suggested: data.suggested };
 
-    $('#mapDateCol').innerHTML = colOptionsHtml(data.headers, data.suggested.dateCol, false);
+    // allowNone=true for required columns too: when nothing was auto-detected we must
+    // NOT silently default the <select> to the first CSV column (that previously caused
+    // e.g. a date column to get imported as the amount column). Force an explicit choice.
+    $('#mapDateCol').innerHTML = '<option value="">(choose a column)</option>' + colOptionsHtml(data.headers, data.suggested.dateCol, false);
+    $('#mapDateCol').value = data.suggested.dateCol || '';
     $('#mapDescCol').innerHTML = '<option value="">(none)</option>' + colOptionsHtml(data.headers, data.suggested.descCol, false);
-    $('#mapAmountCol').innerHTML = colOptionsHtml(data.headers, data.suggested.amountCol, false);
-    $('#mapDebitCol').innerHTML = '<option value="">(none)</option>' + colOptionsHtml(data.headers, data.suggested.debitCol, false);
-    $('#mapCreditCol').innerHTML = '<option value="">(none)</option>' + colOptionsHtml(data.headers, data.suggested.creditCol, false);
-    $('#mapAmountMode').value = data.suggested.amountCol ? 'single' : 'split';
-    $('#mapAmountSingleRow').classList.toggle('hidden', $('#mapAmountMode').value !== 'single');
-    $('#mapAmountSplitRow').classList.toggle('hidden', $('#mapAmountMode').value !== 'split');
+    $('#mapDescCol').value = data.suggested.descCol || '';
+    $('#mapAmountCol').innerHTML = '<option value="">(choose a column)</option>' + colOptionsHtml(data.headers, data.suggested.amountCol, false);
+    $('#mapAmountCol').value = data.suggested.amountCol || '';
 
     renderMappingPreview();
     $('#mappingError').classList.add('hidden');
@@ -454,11 +464,6 @@ async function previewFile(file) {
   }
 }
 
-$('#mapAmountMode').addEventListener('change', () => {
-  $('#mapAmountSingleRow').classList.toggle('hidden', $('#mapAmountMode').value !== 'single');
-  $('#mapAmountSplitRow').classList.toggle('hidden', $('#mapAmountMode').value !== 'split');
-});
-
 $('#mappingCancelBtn').addEventListener('click', () => {
   importState = null;
   $('#mappingPanel').classList.add('hidden');
@@ -468,20 +473,15 @@ $('#mappingCancelBtn').addEventListener('click', () => {
 $('#mappingConfirmBtn').addEventListener('click', async () => {
   const err = $('#mappingError');
   err.classList.add('hidden');
-  const single = $('#mapAmountMode').value === 'single';
-  if (single && !$('#mapAmountCol').value) { err.textContent = 'Choose an amount column.'; err.classList.remove('hidden'); return; }
-  if (!single && !$('#mapDebitCol').value && !$('#mapCreditCol').value) {
-    err.textContent = 'Choose at least a debit or credit column.'; err.classList.remove('hidden'); return;
-  }
+  if (!$('#mapDateCol').value) { err.textContent = 'Choose a date column.'; err.classList.remove('hidden'); return; }
+  if (!$('#mapAmountCol').value) { err.textContent = 'Choose an amount column.'; err.classList.remove('hidden'); return; }
 
   const fd = new FormData();
   fd.append('file', importState.file);
   if ($('#accountSelect').value) fd.append('account_id', $('#accountSelect').value);
   fd.append('date_col', $('#mapDateCol').value);
   fd.append('desc_col', $('#mapDescCol').value);
-  fd.append('amount_col', single ? $('#mapAmountCol').value : '');
-  fd.append('debit_col', single ? '' : $('#mapDebitCol').value);
-  fd.append('credit_col', single ? '' : $('#mapCreditCol').value);
+  fd.append('amount_col', $('#mapAmountCol').value);
 
   const box = $('#importResult');
   box.innerHTML = '<p class="muted">Importing…</p>';
@@ -493,13 +493,29 @@ $('#mappingConfirmBtn').addEventListener('click', async () => {
       (${data.skipped} duplicates skipped${data.failed ? `, ${data.failed} unparsed` : ''}).</p>`;
     $('#mappingPanel').classList.add('hidden');
     importState = null;
-    await loadMonths(); await loadDashboard();
+    await loadMonths(); await loadDashboard(); await loadImports();
   } catch (e) {
     box.innerHTML = '';
     err.textContent = e.message;
     err.classList.remove('hidden');
   }
 });
+
+async function loadImports() {
+  const tbody = $('#importsTable').querySelector('tbody');
+  tbody.innerHTML = `<tr><td class="loading-row" colspan="7"><span class="spinner"></span>Loading…</td></tr>`;
+  const rows = await api('/api/imports').then((r) => r.json());
+  tbody.innerHTML = rows.map((r) => `
+    <tr>
+      <td data-label="File">${r.filename || '(unknown)'}</td>
+      <td data-label="Account">${r.account || ''}</td>
+      <td data-label="Status"><span class="status-badge status-${r.status}">${r.status}</span></td>
+      <td class="right" data-label="Imported">${r.imported}</td>
+      <td class="right" data-label="Skipped">${r.skipped}</td>
+      <td class="right" data-label="Failed">${r.failed}</td>
+      <td class="muted" data-label="When">${r.created_at}</td>
+    </tr>`).join('') || `<tr><td colspan="7" class="table-empty">No imports yet</td></tr>`;
+}
 
 // ---------- Accounts ----------
 async function loadBanks() {
@@ -584,14 +600,62 @@ $('#rulesTable').addEventListener('click', async (e) => {
   showToast('Rule deleted.');
 });
 
+// ---------- Budgets ----------
+const PERIOD_LABELS = { weekly: 'Weekly', monthly: 'Monthly', yearly: 'Yearly' };
+
+async function loadBudgets() {
+  tableLoading('#budgetsTable', 5);
+  const budgets = await api('/api/budgets').then((r) => r.json());
+  $('#budgetsTable').querySelector('tbody').innerHTML = budgets.map((b) => {
+    const barClass = b.pct >= 1 ? 'over' : b.pct >= 0.8 ? 'warn' : '';
+    const limitLabel = b.amount_type === 'percent_income' ? `${b.amount}% of income` : fmt(b.amount);
+    return `<tr data-id="${b.id}">
+      <td data-label="Category"><span class="cat-dot" style="background:${colorFor(b.category)}"></span>${b.category}</td>
+      <td data-label="Period">${PERIOD_LABELS[b.period]}</td>
+      <td data-label="Limit">${limitLabel}</td>
+      <td data-label="Spent">${fmt(b.spend)} / ${fmt(b.effective_amount)}
+        <div class="budget-bar"><div class="budget-bar-fill ${barClass}" style="width:${Math.min(b.pct * 100, 100)}%"></div></div>
+      </td>
+      <td class="right" data-label=""><button class="del-btn del-budget">×</button></td>
+    </tr>`;
+  }).join('') || '<tr><td class="table-empty" colspan="5">No budgets yet.</td></tr>';
+}
+$('#addBudgetBtn').addEventListener('click', async () => {
+  const err = $('#budgetsError');
+  err.classList.add('hidden');
+  const category = $('#budgetCategory').value;
+  const period = $('#budgetPeriod').value;
+  const amount_type = $('#budgetAmountType').value;
+  const amount = parseFloat($('#budgetAmount').value);
+  if (!Number.isFinite(amount) || amount <= 0) {
+    err.textContent = 'Enter a valid amount.'; err.classList.remove('hidden'); return;
+  }
+  const res = await api('/api/budgets', { method: 'POST',
+    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ category, period, amount_type, amount }) });
+  const data = await res.json();
+  if (!res.ok) { err.textContent = data.error || 'Could not add budget.'; err.classList.remove('hidden'); return; }
+  $('#budgetAmount').value = '';
+  loadBudgets();
+  showToast('Budget added.');
+});
+$('#budgetsTable').addEventListener('click', async (e) => {
+  if (!e.target.classList.contains('del-budget')) return;
+  if (!await confirmAction('Delete this budget?')) return;
+  const tr = e.target.closest('tr');
+  await api(`/api/budgets/${tr.dataset.id}`, { method: 'DELETE' });
+  tr.remove();
+  showToast('Budget deleted.');
+});
+
 // ---------- Purchases ----------
 let reviewState = null; // { items, rawText, sourceType } for the extraction currently under review
 
 function itemRowHtml(item, idx) {
-  const catOpts = state.categories.map((c) => `<option ${c === item.category ? 'selected' : ''}>${c}</option>`).join('');
+  const catOpts = state.purchaseCategories.map((c) => `<option ${c === item.category ? 'selected' : ''}>${c}</option>`).join('');
   return `<tr data-idx="${idx}">
     <td data-label="Description"><input type="text" class="item-desc" value="${(item.description || '').replace(/"/g, '&quot;')}" /></td>
     <td data-label="Category"><select class="item-cat">${catOpts}</select></td>
+    <td class="right" data-label="Qty"><input type="number" step="1" min="1" class="item-qty" value="${item.quantity || 1}" style="width:56px;text-align:right" /></td>
     <td class="right" data-label="Price"><input type="number" step="0.01" class="item-price" value="${item.price}" style="width:80px;text-align:right" /></td>
     <td class="right" data-label=""><button class="del-btn del-item">×</button></td>
   </tr>`;
@@ -599,7 +663,7 @@ function itemRowHtml(item, idx) {
 function renderReviewItems() {
   $('#reviewItemsTable').querySelector('tbody').innerHTML =
     reviewState.items.map((it, idx) => itemRowHtml(it, idx)).join('') ||
-    '<tr><td class="table-empty" colspan="4">No items detected — add them manually.</td></tr>';
+    '<tr><td class="table-empty" colspan="5">No items detected — add them manually.</td></tr>';
 }
 function syncReviewItemsFromDom() {
   // Reads the review table's live DOM state back into reviewState.items so
@@ -610,21 +674,63 @@ function syncReviewItemsFromDom() {
       description: tr.querySelector('.item-desc').value,
       category: tr.querySelector('.item-cat').value,
       price: parseFloat(tr.querySelector('.item-price').value) || 0,
-      quantity: 1,
+      quantity: parseInt(tr.querySelector('.item-qty').value, 10) || 1,
     };
   });
 }
 
 const receiptDz = $('#receiptDropzone');
 $('#receiptBrowseBtn').addEventListener('click', () => $('#receiptFileInput').click());
-$('#receiptFileInput').addEventListener('change', (e) => e.target.files[0] && extractReceipt(e.target.files[0]));
+$('#receiptFileInput').addEventListener('change', (e) => { enqueueReceipts(e.target.files); e.target.value = ''; });
 ['dragover', 'dragenter'].forEach((ev) => receiptDz.addEventListener(ev, (e) => { e.preventDefault(); receiptDz.classList.add('drag'); }));
 ['dragleave', 'drop'].forEach((ev) => receiptDz.addEventListener(ev, (e) => { e.preventDefault(); receiptDz.classList.remove('drag'); }));
-receiptDz.addEventListener('drop', (e) => { const f = e.dataTransfer.files[0]; if (f) extractReceipt(f); });
+receiptDz.addEventListener('drop', (e) => enqueueReceipts(e.dataTransfer.files));
+
+// Multiple receipts can be dropped/selected at once. They're OCR'd and
+// reviewed one at a time — receiptQueue holds files not yet started.
+// receiptBusy guards against two overlapping runReceiptQueue() loops (one
+// already running, or one paused waiting on the review panel); dropping
+// more files while a batch is mid-flight just appends to the queue.
+let receiptQueue = [];
+let receiptQueueTotal = 0;
+let receiptBusy = false;
+
+function enqueueReceipts(files) {
+  const list = Array.from(files || []).filter(Boolean);
+  if (!list.length) return;
+  if (!receiptQueue.length && !receiptBusy) receiptQueueTotal = 0; // starting a fresh batch
+  receiptQueue.push(...list);
+  receiptQueueTotal += list.length;
+  runReceiptQueue();
+}
+
+// Advances through receiptQueue, extracting each file in turn. Stops (but
+// leaves receiptBusy true) once a file successfully reaches the review
+// panel, since that needs the user's input before continuing; a failed
+// extraction is skipped automatically. Called again by advanceReceiptQueue()
+// once the current review is saved or discarded.
+async function runReceiptQueue() {
+  if (receiptBusy) return;
+  receiptBusy = true;
+  while (receiptQueue.length) {
+    const ok = await extractReceipt(receiptQueue.shift());
+    if (ok) return;
+  }
+  receiptBusy = false;
+  receiptQueueTotal = 0;
+}
+function advanceReceiptQueue() {
+  receiptBusy = false;
+  runReceiptQueue();
+}
 
 async function extractReceipt(file) {
+  const position = receiptQueueTotal - receiptQueue.length;
   const err = $('#receiptError');
   err.classList.add('hidden');
+  $('#receiptExtractingLabel').textContent = receiptQueueTotal > 1
+    ? `Reading receipt ${position} of ${receiptQueueTotal} (${file.name})… this can take up to a minute for photos.`
+    : 'Reading receipt… this can take up to a minute for photos.';
   $('#receiptExtracting').classList.remove('hidden');
   $('#receiptReviewPanel').classList.add('hidden');
   const fd = new FormData();
@@ -637,18 +743,22 @@ async function extractReceipt(file) {
     $('#reviewShopName').value = data.shopName || '';
     $('#reviewDate').value = data.date || '';
     $('#reviewTotal').value = data.total ?? '';
+    $('#receiptQueueProgress').textContent = `Receipt ${position} of ${receiptQueueTotal}`;
+    $('#receiptQueueProgress').classList.toggle('hidden', receiptQueueTotal <= 1);
     $('#receiptSourceNote').textContent = data.sourceType === 'pdf-text'
       ? 'Read directly from the PDF’s text layer.' : 'Read using OCR — double-check the numbers below.';
     renderReviewItems();
     $('#reviewRawText').textContent = data.rawText || '';
     $('#reviewRawTextDetails').classList.toggle('hidden', !data.rawText);
     $('#receiptReviewPanel').classList.remove('hidden');
+    return true;
   } catch (e) {
-    err.textContent = e.message;
+    err.textContent = receiptQueueTotal > 1 ? `${file.name}: ${e.message}` : e.message;
     err.classList.remove('hidden');
+    if (receiptQueueTotal > 1) showToast(`${file.name}: ${e.message}`, 'error');
+    return false;
   } finally {
     $('#receiptExtracting').classList.add('hidden');
-    $('#receiptFileInput').value = '';
   }
 }
 
@@ -667,6 +777,7 @@ $('#reviewItemsTable').addEventListener('click', (e) => {
 $('#reviewCancelBtn').addEventListener('click', () => {
   reviewState = null;
   $('#receiptReviewPanel').classList.add('hidden');
+  advanceReceiptQueue();
 });
 $('#reviewSaveBtn').addEventListener('click', async () => {
   syncReviewItemsFromDom();
@@ -691,6 +802,7 @@ $('#reviewSaveBtn').addEventListener('click', async () => {
   $('#receiptReviewPanel').classList.add('hidden');
   loadPurchases();
   showToast('Purchase saved.');
+  advanceReceiptQueue();
 });
 
 async function loadPurchases() {
@@ -733,21 +845,34 @@ async function openPurchaseDetail(id) {
 }
 function renderDetailItems(items) {
   const canEdit = currentUser.role !== 'viewer';
-  const catOpts = (sel) => state.categories.map((c) => `<option ${c === sel ? 'selected' : ''}>${c}</option>`).join('');
+  const catOpts = (sel) => state.purchaseCategories.map((c) => `<option ${c === sel ? 'selected' : ''}>${c}</option>`).join('');
   $('#detailItemsTable').querySelector('tbody').innerHTML = items.map((it) => `
     <tr data-id="${it.id}">
       <td data-label="Description">${it.description}</td>
       <td data-label="Category">${canEdit ? `<select class="detail-cat-select">${catOpts(it.category)}</select>` : it.category}</td>
-      <td class="right" data-label="Price">${fmt(it.price * it.quantity)}</td>
+      <td class="right" data-label="Qty">${canEdit
+        ? `<input type="number" step="1" min="1" class="detail-qty-input" value="${it.quantity}" style="width:56px;text-align:right" />`
+        : it.quantity}</td>
+      <td class="right" data-label="Price">${fmt(it.price)}</td>
+      <td class="right" data-label="Total">${fmt(it.price * it.quantity)}</td>
       <td class="right" data-label="">${canEdit ? '<button class="del-btn del-detail-item">×</button>' : ''}</td>
-    </tr>`).join('') || '<tr><td class="table-empty" colspan="4">No items.</td></tr>';
+    </tr>`).join('') || '<tr><td class="table-empty" colspan="6">No items.</td></tr>';
 }
 $('#detailItemsTable').addEventListener('change', async (e) => {
-  if (!e.target.classList.contains('detail-cat-select')) return;
-  const id = e.target.closest('tr').dataset.id;
-  await api(`/api/purchases/${detailPurchaseId}/items/${id}`, { method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ category: e.target.value }) });
-  showToast('Item category updated.');
+  const tr = e.target.closest('tr');
+  if (e.target.classList.contains('detail-cat-select')) {
+    await api(`/api/purchases/${detailPurchaseId}/items/${tr.dataset.id}`, { method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ category: e.target.value }) });
+    showToast('Item category updated.');
+  } else if (e.target.classList.contains('detail-qty-input')) {
+    const quantity = Math.max(1, parseInt(e.target.value, 10) || 1);
+    e.target.value = quantity;
+    await api(`/api/purchases/${detailPurchaseId}/items/${tr.dataset.id}`, { method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ quantity }) });
+    const purchase = await api(`/api/purchases/${detailPurchaseId}`).then((r) => r.json());
+    renderDetailItems(purchase.items);
+    showToast('Item quantity updated.');
+  }
 });
 $('#detailItemsTable').addEventListener('click', async (e) => {
   if (!e.target.classList.contains('del-detail-item')) return;
@@ -912,9 +1037,11 @@ function debounce(fn, ms) { let t; return (...a) => { clearTimeout(t); t = setTi
 // ---------- Init ----------
 async function bootApp() {
   state.categories = await api('/api/categories').then((r) => r.json());
+  state.purchaseCategories = await api('/api/purchase-categories').then((r) => r.json());
   const catOpts = state.categories.map((c) => `<option>${c}</option>`).join('');
   $('#txCategory').innerHTML = '<option value="all">All categories</option>' + catOpts;
   $('#ruleCategory').innerHTML = catOpts;
+  $('#budgetCategory').innerHTML = '<option value="All">All categories</option>' + catOpts;
   await loadBanks();
   await loadMonths();
   await loadDashboard();

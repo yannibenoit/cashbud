@@ -57,6 +57,7 @@
       <button class="tab" data-view="import">Import</button>
       <button class="tab" data-view="rules">Rules</button>
       <button class="tab" data-view="purchases">Purchases</button>
+      <button class="tab" data-view="budgets">Budgets</button>
       <button class="tab" data-view="users" id="usersTab" hidden>Users</button>
     </nav>
     <div class="month-picker">
@@ -111,7 +112,7 @@
         <select id="txCategory"></select>
       </div>
       <table class="tx-table">
-        <thead><tr><th>Date</th><th>Description</th><th>Category</th><th class="right">Amount</th><th></th></tr></thead>
+        <thead><tr><th>Account</th><th>Date</th><th>Description</th><th>Category</th><th class="right">Amount</th><th></th></tr></thead>
         <tbody id="txBody"></tbody>
       </table>
     </section>
@@ -145,31 +146,16 @@
             if anything looks wrong.</p>
           <div class="rule-form" style="margin-bottom:10px">
             <label class="field">Date column
-              <select id="mapDateCol"></select>
+              <select id="mapDateCol"><option value="">(choose a column)</option></select>
             </label>
             <label class="field">Description column
               <select id="mapDescCol"><option value="">(none)</option></select>
             </label>
-            <label class="field">Amount format
-              <select id="mapAmountMode">
-                <option value="single">Single amount column</option>
-                <option value="split">Separate debit / credit columns</option>
-              </select>
-            </label>
-          </div>
-          <div class="rule-form" style="margin-bottom:10px" id="mapAmountSingleRow">
             <label class="field">Amount column
-              <select id="mapAmountCol"></select>
+              <select id="mapAmountCol"><option value="">(choose a column)</option></select>
             </label>
           </div>
-          <div class="rule-form hidden" style="margin-bottom:10px" id="mapAmountSplitRow">
-            <label class="field">Debit column
-              <select id="mapDebitCol"><option value="">(none)</option></select>
-            </label>
-            <label class="field">Credit column
-              <select id="mapCreditCol"><option value="">(none)</option></select>
-            </label>
-          </div>
+          <p class="muted" style="margin-top:-6px">Amount should be signed: negative for expenses, positive for income.</p>
           <div class="table-scroll">
             <table class="mini-table" id="mapPreviewTable"><thead></thead><tbody></tbody></table>
           </div>
@@ -192,23 +178,32 @@
           <p class="err hidden" id="accountsError"></p>
           <table class="mini-table" id="accountsTable"><tbody></tbody></table>
         </div>
+
+        <div class="panel narrow">
+          <h3>Import history</h3>
+          <table class="mini-table" id="importsTable">
+            <thead><tr><th>File</th><th>Account</th><th>Status</th><th class="right">Imported</th><th class="right">Skipped</th><th class="right">Failed</th><th>When</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
       </div>
 
       <div id="importSub-receipt" class="import-sub hidden">
         <div class="panel narrow" id="receiptUploadPanel">
-          <h3>Import a receipt</h3>
-          <p class="muted">Upload a PDF or a photo of a paper receipt. cashbud reads the shop, date, total and
-            line items automatically (using OCR for photos and scanned PDFs) — review and fix anything before saving.</p>
+          <h3>Import receipts</h3>
+          <p class="muted">Upload one or more PDFs or photos of paper receipts. cashbud reads the shop, date, total
+            and line items automatically (using OCR for photos and scanned PDFs) — review and fix each one before saving.</p>
           <div id="receiptDropzone" class="dropzone">
-            <input type="file" id="receiptFileInput" accept=".pdf,.png,.jpg,.jpeg,.webp" hidden />
-            <p>Drag &amp; drop a receipt here, or <button class="link" id="receiptBrowseBtn">browse</button></p>
+            <input type="file" id="receiptFileInput" accept=".pdf,.png,.jpg,.jpeg,.webp" multiple hidden />
+            <p>Drag &amp; drop receipts here, or <button class="link" id="receiptBrowseBtn">browse</button></p>
           </div>
-          <p class="muted hidden" id="receiptExtracting"><span class="spinner"></span> Reading receipt… this can take up to a minute for photos.</p>
+          <p class="muted hidden" id="receiptExtracting"><span class="spinner"></span> <span id="receiptExtractingLabel">Reading receipt… this can take up to a minute for photos.</span></p>
           <p class="err hidden" id="receiptError"></p>
         </div>
 
         <div class="panel narrow hidden" id="receiptReviewPanel">
           <h3>Review before saving</h3>
+          <p class="muted hidden" id="receiptQueueProgress"></p>
           <p class="muted" id="receiptSourceNote"></p>
           <div class="rule-form" style="margin-bottom:10px">
             <label class="field" style="flex:1">Shop name<input type="text" id="reviewShopName" /></label>
@@ -216,7 +211,7 @@
             <label class="field">Total<input type="number" step="0.01" id="reviewTotal" /></label>
           </div>
           <table class="mini-table" id="reviewItemsTable">
-            <thead><tr><th>Description</th><th>Category</th><th class="right">Price</th><th></th></tr></thead>
+            <thead><tr><th>Description</th><th>Category</th><th class="right">Qty</th><th class="right">Price</th><th></th></tr></thead>
             <tbody></tbody>
           </table>
           <button id="reviewAddItemBtn" class="link">+ Add item</button>
@@ -255,6 +250,31 @@
         <h3>Purchases</h3>
         <p class="muted">Saved receipts. <a href="#" data-view="import" data-import-sub="receipt" class="link">Import a new one</a>.</p>
         <table class="mini-table" id="purchasesTable"><tbody></tbody></table>
+      </div>
+    </section>
+
+    <!-- BUDGETS -->
+    <section id="view-budgets" class="view">
+      <div class="panel narrow">
+        <h3>Budgets</h3>
+        <p class="muted">Set a personal spending limit per category and period — as a fixed amount or a
+          percentage of your income. Opt in to email alerts in your profile to get notified when you cross one.</p>
+        <div class="rule-form" id="budgetFormPanel">
+          <select id="budgetCategory"></select>
+          <select id="budgetPeriod">
+            <option value="monthly">Monthly</option>
+            <option value="weekly">Weekly</option>
+            <option value="yearly">Yearly</option>
+          </select>
+          <select id="budgetAmountType">
+            <option value="fixed">Fixed amount</option>
+            <option value="percent_income">% of income</option>
+          </select>
+          <input type="number" step="0.01" min="0" id="budgetAmount" placeholder="Amount" style="width:110px" />
+          <button id="addBudgetBtn" class="btn">Add budget</button>
+        </div>
+        <p class="err hidden" id="budgetsError"></p>
+        <table class="mini-table" id="budgetsTable"><tbody></tbody></table>
       </div>
     </section>
 
@@ -308,6 +328,10 @@
       <label class="field">New password (leave blank to keep current)
         <input type="password" id="profilePassword" placeholder="Min 8 characters" autocomplete="new-password" />
       </label>
+      <label class="check" id="notifyEmailRow">
+        <input type="checkbox" id="profileNotifyEmail" /> Email me when I exceed a budget
+      </label>
+      <p class="muted hidden" id="notifyEmailDisabledNote" style="margin-top:-6px">Email alerts aren't configured on this server yet.</p>
       <p class="err hidden" id="profileError"></p>
       <div class="modal-actions">
         <button id="profileCancel" class="btn btn-ghost">Close</button>
@@ -323,7 +347,7 @@
         <label class="field">Date<input type="date" id="detailDate" /></label>
       </div>
       <table class="mini-table" id="detailItemsTable">
-        <thead><tr><th>Description</th><th>Category</th><th class="right">Price</th><th></th></tr></thead>
+        <thead><tr><th>Description</th><th>Category</th><th class="right">Qty</th><th class="right">Price</th><th class="right">Total</th><th></th></tr></thead>
         <tbody></tbody>
       </table>
       <div class="rule-form" style="margin-top:10px">

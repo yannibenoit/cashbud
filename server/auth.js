@@ -3,6 +3,7 @@ import { Router } from 'express';
 import multer from 'multer';
 import cookie from 'cookie';
 import db from './db.js';
+import { emailAlertsEnabled } from './notify.js';
 
 const COOKIE_NAME = 'cashbud_session';
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
@@ -114,7 +115,7 @@ export function attachUser(req, res, next) {
   req.user = null;
   if (sessionId) {
     const row = db.prepare(`
-      SELECT u.id, u.email, u.role, u.first_name, u.last_name, u.avatar FROM sessions s
+      SELECT u.id, u.email, u.role, u.first_name, u.last_name, u.avatar, u.notify_email FROM sessions s
       JOIN users u ON u.id = s.user_id
       WHERE s.id = ? AND s.expires_at > datetime('now')
     `).get(sessionId);
@@ -154,9 +155,9 @@ export const authRouter = Router();
 
 authRouter.get('/me', (req, res) => {
   const needsSetup = db.prepare('SELECT COUNT(*) AS n FROM users').get().n === 0;
-  if (needsSetup) return res.json({ authenticated: false, needsSetup: true, googleEnabled });
-  if (!req.user) return res.json({ authenticated: false, needsSetup: false, googleEnabled });
-  res.json({ authenticated: true, user: req.user, googleEnabled });
+  if (needsSetup) return res.json({ authenticated: false, needsSetup: true, googleEnabled, emailAlertsEnabled });
+  if (!req.user) return res.json({ authenticated: false, needsSetup: false, googleEnabled, emailAlertsEnabled });
+  res.json({ authenticated: true, user: req.user, googleEnabled, emailAlertsEnabled });
 });
 
 authRouter.get('/auth/google/start', (req, res) => {
@@ -261,9 +262,10 @@ authRouter.post('/auth/login', (req, res) => {
 // ---------- Self-service profile ----------
 authRouter.patch('/me', (req, res) => {
   if (!req.user) return res.status(401).json({ error: 'Authentication required' });
-  const { first_name, last_name } = req.body;
+  const { first_name, last_name, notify_email } = req.body;
   if (first_name !== undefined) db.prepare('UPDATE users SET first_name = ? WHERE id = ?').run(first_name.trim(), req.user.id);
   if (last_name !== undefined) db.prepare('UPDATE users SET last_name = ? WHERE id = ?').run(last_name.trim(), req.user.id);
+  if (notify_email !== undefined) db.prepare('UPDATE users SET notify_email = ? WHERE id = ?').run(notify_email ? 1 : 0, req.user.id);
   res.json({ ok: true });
 });
 
