@@ -55,6 +55,7 @@
       <button class="tab active" data-view="dashboard">Dashboard</button>
       <button class="tab" data-view="transactions">Transactions</button>
       <button class="tab" data-view="import">Import</button>
+      <button class="tab" data-view="imports">Imports</button>
       <button class="tab" data-view="rules">Rules</button>
       <button class="tab" data-view="purchases">Purchases</button>
       <button class="tab" data-view="budgets">Budgets</button>
@@ -140,6 +141,36 @@
           <div id="importResult" class="import-result"></div>
         </div>
 
+        <div class="panel narrow" id="drivePanel">
+          <h3>☁️ Import from Google Drive</h3>
+
+          <div id="driveConnectBox" class="hidden">
+            <p class="muted">Connect your Google account to browse the CSV files in your Drive
+              and import one without downloading it first.</p>
+            <button id="driveConnectBtn" class="btn">Connect Google Drive</button>
+          </div>
+
+          <div id="driveBrowseBox" class="hidden">
+            <p class="muted">Connected as <strong id="driveEmail"></strong> ·
+              <button class="link" id="driveDisconnectBtn">Disconnect</button></p>
+            <div class="filters">
+              <input type="search" id="driveSearch" placeholder="Search your Drive for a CSV…" />
+              <button id="driveRefreshBtn" class="btn btn-ghost">Refresh</button>
+            </div>
+            <table class="mini-table" id="driveFilesTable"><tbody></tbody></table>
+          </div>
+
+          <div id="driveLinkBox">
+            <p class="muted" id="driveLinkHint">Paste a Google Drive share link to a CSV file. The file must be
+              shared as “Anyone with the link”.</p>
+            <div class="rule-form">
+              <input type="text" id="driveLinkInput" placeholder="https://drive.google.com/file/d/…" />
+              <button id="driveLinkBtn" class="btn">Fetch file</button>
+            </div>
+          </div>
+          <p class="err hidden" id="driveError"></p>
+        </div>
+
         <div class="panel hidden" id="mappingPanel">
           <h3>Map columns</h3>
           <p class="muted">cashbud guessed which columns to use — check them against the preview below and adjust
@@ -179,13 +210,6 @@
           <table class="mini-table" id="accountsTable"><tbody></tbody></table>
         </div>
 
-        <div class="panel narrow">
-          <h3>Import history</h3>
-          <table class="mini-table" id="importsTable">
-            <thead><tr><th>File</th><th>Account</th><th>Status</th><th class="right">Imported</th><th class="right">Skipped</th><th class="right">Failed</th><th>When</th></tr></thead>
-            <tbody></tbody>
-          </table>
-        </div>
       </div>
 
       <div id="importSub-receipt" class="import-sub hidden">
@@ -225,6 +249,45 @@
             <button id="reviewSaveBtn" class="btn">Save purchase</button>
           </div>
         </div>
+      </div>
+    </section>
+
+    <!-- IMPORTS LOG -->
+    <section id="view-imports" class="view">
+      <div class="panel">
+        <h3>Import history</h3>
+        <p class="muted">Every file cashbud has ingested — bank statements and receipts, from your
+          computer or from Google Drive. Click a row to see the column mapping used and any rows
+          that could not be read.</p>
+        <div class="filters">
+          <input type="search" id="importLogSearch" placeholder="Search filename…" />
+          <select id="importLogKind">
+            <option value="all">All types</option>
+            <option value="statement">Bank statements</option>
+            <option value="receipt">Receipts</option>
+          </select>
+          <select id="importLogSource">
+            <option value="all">All sources</option>
+            <option value="local">Local file</option>
+            <option value="gdrive">Google Drive</option>
+            <option value="gdrive_link">Drive link</option>
+          </select>
+          <select id="importLogStatus">
+            <option value="all">All statuses</option>
+            <option value="ok">Succeeded</option>
+            <option value="partial">Partial</option>
+            <option value="failed">Failed</option>
+          </select>
+        </div>
+        <table class="tx-table" id="importLogTable">
+          <thead><tr>
+            <th>When</th><th>File</th><th>Source</th><th>Type</th><th>Account</th>
+            <th class="right">Records</th><th class="right">Imported</th>
+            <th class="right">Skipped</th><th class="right">Failed</th>
+            <th>Status</th><th>By</th>
+          </tr></thead>
+          <tbody></tbody>
+        </table>
       </div>
     </section>
 

@@ -2,24 +2,33 @@ import { parse } from 'csv-parse/sync';
 import crypto from 'crypto';
 import db from './db.js';
 import { categorize } from './categorize.js';
+import { logImport, logImportErrors, MAX_ROW_ERRORS } from './importlog.js';
 
-// Candidate header names for each logical field (lowercased).
+// Candidate header names for each logical field (lowercased, accent-stripped).
+// Includes French aliases since cashbud lists French banks as import sources.
 const FIELD_ALIASES = {
-  date:        ['date', 'transaction date', 'posted date', 'posting date', 'trans date', 'value date'],
-  description: ['description', 'details', 'memo', 'narrative', 'payee', 'name', 'transaction', 'reference'],
-  amount:      ['amount', 'value', 'transaction amount'],
-  debit:       ['debit', 'withdrawal', 'withdrawals', 'money out', 'paid out', 'outflow'],
-  credit:      ['credit', 'deposit', 'deposits', 'money in', 'paid in', 'inflow'],
+  date:        ['date', 'transaction date', 'posted date', 'posting date', 'trans date', 'value date',
+                 'date operation', "date d'operation", 'date valeur'],
+  description: ['description', 'details', 'memo', 'narrative', 'payee', 'name', 'transaction', 'reference',
+                 'libelle', 'designation', 'communication'],
+  // Single signed amount column only — no separate debit/credit columns.
+  // Expenses are negative, income is positive.
+  amount:      ['amount', 'value', 'transaction amount', 'montant'],
 };
 
+function stripAccents(s) {
+  return s.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+}
+
 function findColumn(headers, aliases) {
-  const lower = headers.map((h) => (h || '').toLowerCase().trim());
-  for (const alias of aliases) {
+  const lower = headers.map((h) => stripAccents((h || '').toLowerCase().trim()));
+  const norm = aliases.map(stripAccents);
+  for (const alias of norm) {
     const idx = lower.findIndex((h) => h === alias);
     if (idx !== -1) return headers[idx];
   }
   // loose contains match
-  for (const alias of aliases) {
+  for (const alias of norm) {
     const idx = lower.findIndex((h) => h.includes(alias));
     if (idx !== -1) return headers[idx];
   }
@@ -95,8 +104,6 @@ function detectMapping(headers) {
     dateCol: findColumn(headers, FIELD_ALIASES.date),
     descCol: findColumn(headers, FIELD_ALIASES.description),
     amountCol: findColumn(headers, FIELD_ALIASES.amount),
-    debitCol: findColumn(headers, FIELD_ALIASES.debit),
-    creditCol: findColumn(headers, FIELD_ALIASES.credit),
   };
 }
 
@@ -114,23 +121,37 @@ export function previewCsv(buffer) {
   };
 }
 
-export function importCsv(buffer, account = '', mapping = null) {
-  const records = parseRecords(buffer);
-  const headers = Object.keys(records[0]);
+export function importCsv(buffer, {
+  account = '',
+  mapping = null,
+  filename = '',
+  source = 'local',
+  sourceRef = '',
+  userId = null,
+} = {}) {
+  const startedAt = Date.now();
+  const provenance = { filename, account, kind: 'statement', source, source_ref: sourceRef, user_id: userId };
 
-  const detected = detectMapping(headers);
-  const overrides = mapping
-    ? Object.fromEntries(Object.entries(mapping).filter(([, v]) => v !== undefined))
-    : {};
-  const { dateCol, descCol, amountCol, debitCol, creditCol } = { ...detected, ...overrides };
+  let records, headers, dateCol, descCol, amountCol;
+  try {
+    records = parseRecords(buffer);
+    headers = Object.keys(records[0]);
 
-  for (const [label, col] of Object.entries({ dateCol, descCol, amountCol, debitCol, creditCol })) {
-    if (col && !headers.includes(col)) throw new Error(`Mapped ${label} "${col}" is not a column in this file.`);
-  }
+    const detected = detectMapping(headers);
+    const overrides = mapping
+      ? Object.fromEntries(Object.entries(mapping).filter(([, v]) => v !== undefined))
+      : {};
+    ({ dateCol, descCol, amountCol } = { ...detected, ...overrides });
 
-  if (!dateCol) throw new Error(`Could not find a date column. Headers: ${headers.join(', ')}`);
-  if (!amountCol && !debitCol && !creditCol) {
-    throw new Error(`Could not find amount/debit/credit columns. Headers: ${headers.join(', ')}`);
+    for (const [label, col] of Object.entries({ dateCol, descCol, amountCol })) {
+      if (col && !headers.includes(col)) throw new Error(`Mapped ${label} "${col}" is not a column in this file.`);
+    }
+
+    if (!dateCol) throw new Error(`Could not find a date column. Headers: ${headers.join(', ')}`);
+    if (!amountCol) throw new Error(`Could not find an amount column. Headers: ${headers.join(', ')}`);
+  } catch (err) {
+    logImport({ ...provenance, status: 'failed', error: err.message, duration_ms: Date.now() - startedAt });
+    throw err;
   }
 
   const insert = db.prepare(`
@@ -139,22 +160,27 @@ export function importCsv(buffer, account = '', mapping = null) {
   `);
 
   let imported = 0, skipped = 0, failed = 0;
+  const errors = [];
 
   const run = db.transaction((rows) => {
-    for (const row of rows) {
+    rows.forEach((row, i) => {
       const date = parseDate(row[dateCol]);
       const description = descCol ? String(row[descCol] || '').trim() : '(no description)';
+      const amount = parseAmount(row[amountCol]);
 
-      let amount;
-      if (amountCol) {
-        amount = parseAmount(row[amountCol]);
-      } else {
-        const debit = parseAmount(row[debitCol]) || 0;
-        const credit = parseAmount(row[creditCol]) || 0;
-        amount = credit - Math.abs(debit);
+      if (!date || Number.isNaN(amount)) {
+        failed++;
+        if (errors.length < MAX_ROW_ERRORS) {
+          errors.push({
+            row_num: i + 2, // +1 for the header line, +1 because line numbers are 1-based
+            reason: !date
+              ? `Could not read a date from "${dateCol}": ${JSON.stringify(row[dateCol] ?? '')}`
+              : `Could not read an amount from "${amountCol}": ${JSON.stringify(row[amountCol] ?? '')}`,
+            raw: JSON.stringify(row),
+          });
+        }
+        return;
       }
-
-      if (!date || Number.isNaN(amount)) { failed++; continue; }
 
       const hash = crypto.createHash('sha1')
         .update(`${date}|${description}|${amount}|${account}`)
@@ -163,10 +189,20 @@ export function importCsv(buffer, account = '', mapping = null) {
 
       const res = insert.run({ date, description, amount, category, account, hash });
       if (res.changes > 0) imported++; else skipped++;
-    }
+    });
   });
 
   run(records);
-  return { total: records.length, imported, skipped, failed,
-           mapping: { dateCol, descCol, amountCol, debitCol, creditCol } };
+
+  const status = failed === records.length ? 'failed' : (failed > 0 ? 'partial' : 'ok');
+  const importId = logImport({
+    ...provenance,
+    total: records.length, imported, skipped, failed, status,
+    mapping: JSON.stringify({ dateCol, descCol, amountCol }),
+    duration_ms: Date.now() - startedAt,
+  });
+  logImportErrors(importId, errors);
+
+  return { importId, total: records.length, imported, skipped, failed,
+           mapping: { dateCol, descCol, amountCol } };
 }

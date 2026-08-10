@@ -1,4 +1,10 @@
-FROM python:3.10-slim
+# Pinned to bookworm (Debian 12), not the "slim" alias's current default of
+# trixie (Debian 13): paddlepaddle's prebuilt wheel crashes with "free():
+# invalid pointer" (SIGABRT) on trixie's glibc 2.41 — confirmed with
+# `python -c "import paddle; paddle.utils.run_check()"`, which segfaults
+# before any OCR-specific code even runs. bookworm's older glibc is what
+# PaddlePaddle's own Docker images build against.
+FROM python:3.10-slim-bookworm
 
 # opencv/paddle runtime deps
 RUN apt-get update && apt-get install -y --no-install-recommends \

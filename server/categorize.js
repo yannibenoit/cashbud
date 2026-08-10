@@ -40,3 +40,13 @@ export const CATEGORIES = [
   'Groceries', 'Dining', 'Transport', 'Shopping', 'Housing', 'Utilities',
   'Subscriptions', 'Health', 'Income', 'Transfers', 'Entertainment', 'Uncategorized',
 ];
+
+// Product-level categories for individual purchase-receipt line items —
+// deliberately distinct from the account-level CATEGORIES above (a whole
+// receipt maps to one bank-transaction category like "Groceries", but its
+// line items need finer, product-oriented categories).
+export const PURCHASE_CATEGORIES = [
+  'Produce', 'Dairy & Eggs', 'Bakery', 'Meat & Seafood', 'Pantry', 'Beverages',
+  'Frozen', 'Snacks', 'Household', 'Personal Care', 'Health', 'Baby & Kids',
+  'Pet', 'Clothing', 'Electronics', 'Other', 'Uncategorized',
+];

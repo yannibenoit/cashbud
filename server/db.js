@@ -30,15 +30,43 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_tx_category ON transactions(category);
 
   CREATE TABLE IF NOT EXISTS import_log (
-    id         INTEGER PRIMARY KEY AUTOINCREMENT,
-    filename   TEXT DEFAULT '',
-    account    TEXT DEFAULT '',
-    total      INTEGER NOT NULL DEFAULT 0,
-    imported   INTEGER NOT NULL DEFAULT 0,
-    skipped    INTEGER NOT NULL DEFAULT 0,
-    failed     INTEGER NOT NULL DEFAULT 0,
-    status     TEXT NOT NULL DEFAULT 'ok',   -- ok | partial | failed
-    created_at TEXT DEFAULT (datetime('now'))
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    filename    TEXT DEFAULT '',
+    account     TEXT DEFAULT '',
+    total       INTEGER NOT NULL DEFAULT 0,
+    imported    INTEGER NOT NULL DEFAULT 0,
+    skipped     INTEGER NOT NULL DEFAULT 0,
+    failed      INTEGER NOT NULL DEFAULT 0,
+    status      TEXT NOT NULL DEFAULT 'ok',        -- ok | partial | failed
+    kind        TEXT NOT NULL DEFAULT 'statement', -- statement | receipt
+    source      TEXT NOT NULL DEFAULT 'local',     -- local | gdrive | gdrive_link
+    source_ref  TEXT DEFAULT '',                   -- Drive file id, share URL, or purchase:<id>
+    user_id     INTEGER REFERENCES users(id),
+    error       TEXT DEFAULT '',                   -- top-level failure message
+    mapping     TEXT DEFAULT '',                   -- JSON of the column mapping used
+    duration_ms INTEGER,
+    created_at  TEXT DEFAULT (datetime('now'))
+  );
+  CREATE INDEX IF NOT EXISTS idx_import_log_created ON import_log(created_at);
+
+  -- Per-row rejections for an import, so the Imports view can show exactly which
+  -- lines were dropped and why. Capped per import by MAX_ROW_ERRORS in importlog.js.
+  CREATE TABLE IF NOT EXISTS import_errors (
+    id        INTEGER PRIMARY KEY AUTOINCREMENT,
+    import_id INTEGER NOT NULL REFERENCES import_log(id) ON DELETE CASCADE,
+    row_num   INTEGER,              -- 1-based line in the source file, header counted
+    reason    TEXT NOT NULL,
+    raw       TEXT DEFAULT ''       -- JSON of the offending row
+  );
+  CREATE INDEX IF NOT EXISTS idx_import_errors_import ON import_errors(import_id);
+
+  -- Per-user Google Drive grant (separate from Google sign-in, which stores no tokens).
+  CREATE TABLE IF NOT EXISTS google_tokens (
+    user_id       INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    refresh_token TEXT NOT NULL,
+    email         TEXT DEFAULT '',
+    scope         TEXT DEFAULT '',
+    connected_at  TEXT DEFAULT (datetime('now'))
   );
 
   CREATE TABLE IF NOT EXISTS users (
@@ -130,5 +158,21 @@ for (const stmt of [
 
 // Migration: per-user budget email alert opt-in, added after the initial users table shipped.
 try { db.exec("ALTER TABLE users ADD COLUMN notify_email INTEGER NOT NULL DEFAULT 0"); } catch { /* column already exists */ }
+
+// Migration: import provenance + diagnostics, added when imports gained cloud sources and
+// their own activity log. Pre-existing rows are all local bank statements, which is exactly
+// what the defaults say. user_id must default to NULL — SQLite refuses ADD COLUMN with a
+// foreign key and a non-NULL default.
+for (const stmt of [
+  "ALTER TABLE import_log ADD COLUMN kind TEXT NOT NULL DEFAULT 'statement'",
+  "ALTER TABLE import_log ADD COLUMN source TEXT NOT NULL DEFAULT 'local'",
+  "ALTER TABLE import_log ADD COLUMN source_ref TEXT DEFAULT ''",
+  "ALTER TABLE import_log ADD COLUMN user_id INTEGER REFERENCES users(id)",
+  "ALTER TABLE import_log ADD COLUMN error TEXT DEFAULT ''",
+  "ALTER TABLE import_log ADD COLUMN mapping TEXT DEFAULT ''",
+  "ALTER TABLE import_log ADD COLUMN duration_ms INTEGER",
+]) {
+  try { db.exec(stmt); } catch { /* column already exists */ }
+}
 
 export default db;

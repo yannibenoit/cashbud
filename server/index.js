@@ -9,6 +9,8 @@ import { attachUser, requireRole, authRouter } from './auth.js';
 import { usersRouter } from './users.js';
 import { purchasesRouter } from './purchases.js';
 import { budgetsRouter, checkAndAlertBudgets } from './budgets.js';
+import { importsRouter } from './importlog.js';
+import { driveRouter } from './drive.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -28,6 +30,8 @@ app.use('/api', authRouter);
 app.use('/api/users', requireRole('admin'), usersRouter);
 app.use('/api/purchases', purchasesRouter);
 app.use('/api/budgets', budgetsRouter);
+app.use('/api/imports', importsRouter);
+app.use('/api/drive', driveRouter);
 
 // --- Import a bank statement CSV ---
 
@@ -57,18 +61,14 @@ app.post('/api/import', requireRole('editor'), upload.single('file'), (req, res)
       descCol: req.body.desc_col || null,
       amountCol: req.body.amount_col || null,
     } : null;
-    const result = importCsv(req.file.buffer, account, mapping, req.file.originalname);
+    const result = importCsv(req.file.buffer, {
+      account, mapping, filename: req.file.originalname, source: 'local', userId: req.user.id,
+    });
     res.json(result);
     checkAndAlertBudgets().catch((err) => console.error('[budgets] alert sweep failed:', err));
   } catch (err) {
     res.status(400).json({ error: err.message });
   }
-});
-
-// --- Import history ---
-app.get('/api/imports', requireRole('viewer'), (req, res) => {
-  const rows = db.prepare('SELECT * FROM import_log ORDER BY id DESC LIMIT 100').all();
-  res.json(rows);
 });
 
 // --- Accounts ---

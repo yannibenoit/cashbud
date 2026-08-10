@@ -2,8 +2,9 @@ import { Router } from 'express';
 import multer from 'multer';
 import db from './db.js';
 import { extractReceiptText, parseReceipt } from './receipts.js';
-import { CATEGORIES } from './categorize.js';
+import { PURCHASE_CATEGORIES } from './categorize.js';
 import { requireRole } from './auth.js';
+import { logImport } from './importlog.js';
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 15 * 1024 * 1024 } });
 
@@ -17,6 +18,14 @@ purchasesRouter.post('/extract', requireRole('editor'), upload.single('file'), a
     const parsed = parseReceipt(text);
     res.json({ ...parsed, rawText: text, sourceType });
   } catch (err) {
+    // Only failures are logged here: a successful extraction is still just a proposal the
+    // user can discard in the review panel, so it is POST / below that logs the import.
+    if (req.file) {
+      logImport({
+        kind: 'receipt', status: 'failed', filename: req.file.originalname,
+        error: err.message, user_id: req.user.id,
+      });
+    }
     res.status(400).json({ error: err.message });
   }
 });
@@ -60,6 +69,13 @@ purchasesRouter.post('/', requireRole('editor'), (req, res) => {
   });
 
   const id = run();
+  logImport({
+    kind: 'receipt', status: 'ok',
+    filename: req.body.filename || `${shop_name.trim()} receipt`,
+    account: shop_name.trim(),
+    total: items.length, imported: items.length,
+    source_ref: `purchase:${id}`, user_id: req.user.id,
+  });
   res.json({ id });
 });
 
@@ -82,7 +98,7 @@ purchasesRouter.patch('/:id/items/:itemId', requireRole('editor'), (req, res) =>
   const item = db.prepare('SELECT * FROM purchase_items WHERE id = ? AND purchase_id = ?').get(req.params.itemId, req.params.id);
   if (!item) return res.status(404).json({ error: 'Item not found' });
   const { description, category, price, quantity } = req.body;
-  if (category !== undefined && !CATEGORIES.includes(category)) return res.status(400).json({ error: 'Invalid category' });
+  if (category !== undefined && !PURCHASE_CATEGORIES.includes(category)) return res.status(400).json({ error: 'Invalid category' });
   if (description !== undefined) db.prepare('UPDATE purchase_items SET description = ? WHERE id = ?').run(description.trim(), item.id);
   if (category !== undefined) db.prepare('UPDATE purchase_items SET category = ? WHERE id = ?').run(category, item.id);
   if (price !== undefined) db.prepare('UPDATE purchase_items SET price = ? WHERE id = ?').run(price, item.id);

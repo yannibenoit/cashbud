@@ -15,6 +15,12 @@ services:
       # - SMTP_USER=alerts@example.com
       # - SMTP_PASS=changeme
       # - SMTP_FROM=cashbud <alerts@example.com>
+      # Set these to enable Google sign-in and/or importing statements from Google
+      # Drive (both use the same OAuth client; each redirect URI must be registered):
+      # - GOOGLE_CLIENT_ID=changeme.apps.googleusercontent.com
+      # - GOOGLE_CLIENT_SECRET=changeme
+      # - GOOGLE_REDIRECT_URI=http://localhost:3000/api/auth/google/callback
+      # - GOOGLE_DRIVE_REDIRECT_URI=http://localhost:3000/api/drive/callback
     depends_on:
       - ocr
     restart: unless-stopped

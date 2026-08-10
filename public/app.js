@@ -10,6 +10,11 @@ const CAT_COLORS = {
 const colorFor = (c) => CAT_COLORS[c] || '#' + (Math.abs(hash(c)) % 0xffffff).toString(16).padStart(6, '0');
 function hash(s) { let h = 0; for (const ch of s) h = (h << 5) - h + ch.charCodeAt(0) | 0; return h; }
 
+// Filenames, Drive file names and CSV cell values all end up inside template-literal
+// HTML, so anything originating outside the app goes through here first.
+const escapeHtml = (s) => String(s ?? '').replace(/[&<>"']/g,
+  (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
 const fmt = (n) => new Intl.NumberFormat(undefined, { style: 'currency', currency: 'USD' }).format(n || 0);
 const fmtMonth = (m) => m === 'all' ? 'All time'
   : new Date(m + '-01').toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
@@ -105,6 +110,19 @@ async function checkAuth() {
   $('#authOverlay').classList.add('hidden');
   $('#appRoot').classList.remove('hidden');
   applyRoleUI();
+
+  // The Drive OAuth callback bounces back here with its outcome in the query string,
+  // mirroring how Google sign-in reports errors above.
+  const driveParams = new URLSearchParams(location.search);
+  if (driveParams.get('drive') === 'connected' || driveParams.get('drive_error')) {
+    const driveErr = driveParams.get('drive_error');
+    showToast(driveErr || 'Google Drive connected.', driveErr ? 'error' : 'success');
+    history.replaceState({}, '', location.pathname);
+    await bootApp();
+    switchView('import');
+    return;
+  }
+
   await bootApp();
 }
 
@@ -238,7 +256,8 @@ function switchView(view) {
   $$('.tab').forEach((t) => t.classList.toggle('active', t.dataset.view === view));
   $$('.view').forEach((v) => v.classList.toggle('active', v.id === `view-${view}`));
   if (view === 'transactions') loadTransactions();
-  if (view === 'import') { loadAccounts(); loadImports(); switchImportSub('bank'); }
+  if (view === 'import') { loadAccounts(); loadDriveStatus(); switchImportSub('bank'); }
+  if (view === 'imports') loadImportsPage();
   if (view === 'rules') loadRules();
   if (view === 'purchases') loadPurchases();
   if (view === 'budgets') loadBudgets();
@@ -414,10 +433,17 @@ $('#fileInput').addEventListener('change', (e) => e.target.files[0] && previewFi
 ['dragleave', 'drop'].forEach((ev) => dz.addEventListener(ev, (e) => { e.preventDefault(); dz.classList.remove('drag'); }));
 dz.addEventListener('drop', (e) => { const f = e.dataTransfer.files[0]; if (f) previewFile(f); });
 
-let importState = null; // { file, headers, suggested } for the file currently in the mapping wizard
+// The file currently in the mapping wizard, whatever its origin:
+//   { source: 'local',       file,   filename, headers, rows, suggested }
+//   { source: 'gdrive',      fileId, filename, ... }
+//   { source: 'gdrive_link', url,    filename, ... }
+// Like the server, this stays stateless between the two wizard steps — confirming
+// re-sends the file (or re-fetches it from Drive) rather than caching a parse.
+let importState = null;
 
 function colOptionsHtml(headers, selected, allowNone) {
-  const opts = headers.map((h) => `<option value="${h}" ${h === selected ? 'selected' : ''}>${h}</option>`);
+  const opts = headers.map((h) =>
+    `<option value="${escapeHtml(h)}" ${h === selected ? 'selected' : ''}>${escapeHtml(h)}</option>`);
   if (allowNone) opts.unshift(`<option value="" ${!selected ? 'selected' : ''}>(none)</option>`);
   return opts.join('');
 }
@@ -425,24 +451,34 @@ function colOptionsHtml(headers, selected, allowNone) {
 function renderMappingPreview() {
   const { headers, rows } = importState;
   $('#mapPreviewTable').querySelector('thead').innerHTML =
-    `<tr>${headers.map((h) => `<th>${h}</th>`).join('')}</tr>`;
+    `<tr>${headers.map((h) => `<th>${escapeHtml(h)}</th>`).join('')}</tr>`;
   $('#mapPreviewTable').querySelector('tbody').innerHTML = rows.map((row) =>
-    `<tr>${headers.map((h) => `<td>${row[h] ?? ''}</td>`).join('')}</tr>`).join('');
+    `<tr>${headers.map((h) => `<td>${escapeHtml(row[h] ?? '')}</td>`).join('')}</tr>`).join('');
 }
 
-async function previewFile(file) {
+function previewFile(file) {
+  return runPreview('/api/import/preview', (() => {
+    const fd = new FormData();
+    fd.append('file', file);
+    return { method: 'POST', body: fd };
+  })(), { source: 'local', file, filename: file.name });
+}
+
+// Wizard step 1 for every source: fetch the preview, then populate the same mapping
+// panel. `origin` carries whatever step 2 will need to re-send the file; `onError`
+// lets each source report failures next to its own controls.
+async function runPreview(url, opts, origin, onError) {
   const box = $('#importResult');
   box.innerHTML = '';
   $('#mappingPanel').classList.add('hidden');
   box.innerHTML = '<p class="muted">Reading file…</p>';
-  const fd = new FormData();
-  fd.append('file', file);
   try {
-    const res = await api('/api/import/preview', { method: 'POST', body: fd });
+    const res = await api(url, opts);
     const data = await res.json();
     if (!res.ok) throw new Error(data.error);
     box.innerHTML = '';
-    importState = { file, headers: data.headers, rows: data.rows, suggested: data.suggested };
+    importState = { ...origin, filename: data.filename || origin.filename,
+                    headers: data.headers, rows: data.rows, suggested: data.suggested };
 
     // allowNone=true for required columns too: when nothing was auto-detected we must
     // NOT silently default the <select> to the first CSV column (that previously caused
@@ -458,7 +494,9 @@ async function previewFile(file) {
     $('#mappingError').classList.add('hidden');
     $('#mappingPanel').classList.remove('hidden');
   } catch (err) {
-    box.innerHTML = `<p class="err">✗ ${err.message}</p>`;
+    box.innerHTML = '';
+    if (onError) onError(err.message);
+    else box.innerHTML = `<p class="err">✗ ${escapeHtml(err.message)}</p>`;
   } finally {
     $('#fileInput').value = '';
   }
@@ -476,24 +514,42 @@ $('#mappingConfirmBtn').addEventListener('click', async () => {
   if (!$('#mapDateCol').value) { err.textContent = 'Choose a date column.'; err.classList.remove('hidden'); return; }
   if (!$('#mapAmountCol').value) { err.textContent = 'Choose an amount column.'; err.classList.remove('hidden'); return; }
 
-  const fd = new FormData();
-  fd.append('file', importState.file);
-  if ($('#accountSelect').value) fd.append('account_id', $('#accountSelect').value);
-  fd.append('date_col', $('#mapDateCol').value);
-  fd.append('desc_col', $('#mapDescCol').value);
-  fd.append('amount_col', $('#mapAmountCol').value);
+  const mapping = {
+    account_id: $('#accountSelect').value || '',
+    date_col: $('#mapDateCol').value,
+    desc_col: $('#mapDescCol').value,
+    amount_col: $('#mapAmountCol').value,
+  };
+
+  // Local uploads re-send the file itself; Drive sources re-send the reference and let
+  // the server fetch it again.
+  let request;
+  if (importState.source === 'local') {
+    const fd = new FormData();
+    fd.append('file', importState.file);
+    for (const [k, v] of Object.entries(mapping)) if (v) fd.append(k, v);
+    request = ['/api/import', { method: 'POST', body: fd }];
+  } else {
+    const body = { ...mapping };
+    if (importState.source === 'gdrive') body.file_id = importState.fileId;
+    else body.url = importState.url;
+    request = ['/api/drive/import', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    }];
+  }
 
   const box = $('#importResult');
   box.innerHTML = '<p class="muted">Importing…</p>';
   try {
-    const res = await api('/api/import', { method: 'POST', body: fd });
+    const res = await api(...request);
     const data = await res.json();
     if (!res.ok) throw new Error(data.error);
     box.innerHTML = `<p class="ok">✓ Imported ${data.imported} transactions
-      (${data.skipped} duplicates skipped${data.failed ? `, ${data.failed} unparsed` : ''}).</p>`;
+      (${data.skipped} duplicates skipped${data.failed ? `, ${data.failed} unparsed` : ''}).
+      <a href="#" class="link" data-view="imports">View in Imports</a></p>`;
     $('#mappingPanel').classList.add('hidden');
     importState = null;
-    await loadMonths(); await loadDashboard(); await loadImports();
+    await loadMonths(); await loadDashboard();
   } catch (e) {
     box.innerHTML = '';
     err.textContent = e.message;
@@ -501,21 +557,160 @@ $('#mappingConfirmBtn').addEventListener('click', async () => {
   }
 });
 
-async function loadImports() {
-  const tbody = $('#importsTable').querySelector('tbody');
-  tbody.innerHTML = `<tr><td class="loading-row" colspan="7"><span class="spinner"></span>Loading…</td></tr>`;
-  const rows = await api('/api/imports').then((r) => r.json());
-  tbody.innerHTML = rows.map((r) => `
+// ---------- Google Drive source ----------
+let driveStatus = { enabled: false, connected: false };
+
+async function loadDriveStatus() {
+  try {
+    driveStatus = await api('/api/drive/status').then((r) => r.json());
+  } catch { return; }
+  // The paste-a-link box needs no server config, so it stays visible either way.
+  $('#driveConnectBox').classList.toggle('hidden', !driveStatus.enabled || driveStatus.connected);
+  $('#driveBrowseBox').classList.toggle('hidden', !driveStatus.connected);
+  $('#driveLinkHint').textContent = driveStatus.connected
+    ? 'Or paste a share link to a file that isn’t in your own Drive.'
+    : 'Paste a Google Drive share link to a CSV file. The file must be shared as “Anyone with the link”.';
+  if (driveStatus.connected) {
+    $('#driveEmail').textContent = driveStatus.email || 'your Google account';
+    loadDriveFiles();
+  }
+}
+
+async function loadDriveFiles() {
+  const tbody = $('#driveFilesTable').querySelector('tbody');
+  tbody.innerHTML = `<tr><td class="loading-row" colspan="3"><span class="spinner"></span>Loading…</td></tr>`;
+  const q = $('#driveSearch').value.trim();
+  const res = await api('/api/drive/files' + (q ? `?q=${encodeURIComponent(q)}` : ''));
+  const data = await res.json();
+  if (!res.ok) {
+    tbody.innerHTML = '';
+    driveError(data.error || 'Could not list your Drive files.');
+    return;
+  }
+  tbody.innerHTML = data.map((f) => `
     <tr>
-      <td data-label="File">${r.filename || '(unknown)'}</td>
-      <td data-label="Account">${r.account || ''}</td>
-      <td data-label="Status"><span class="status-badge status-${r.status}">${r.status}</span></td>
+      <td data-label="Name">${escapeHtml(f.name)}</td>
+      <td class="muted" data-label="Modified">${new Date(f.modifiedTime).toLocaleDateString()}</td>
+      <td class="right"><button class="link drive-pick" data-id="${escapeHtml(f.id)}" data-name="${escapeHtml(f.name)}">Use this file</button></td>
+    </tr>`).join('') || `<tr><td colspan="3" class="table-empty">No CSV files found in your Drive</td></tr>`;
+}
+
+function driveError(msg) {
+  const el = $('#driveError');
+  el.textContent = msg;
+  el.classList.toggle('hidden', !msg);
+}
+
+function previewDrive(origin, body) {
+  driveError('');
+  return runPreview('/api/drive/preview', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  }, origin, driveError);
+}
+
+$('#driveConnectBtn').addEventListener('click', () => { window.location.href = '/api/drive/connect'; });
+
+$('#driveDisconnectBtn').addEventListener('click', async () => {
+  if (!await confirmAction('Disconnect Google Drive from cashbud?')) return;
+  await api('/api/drive/connection', { method: 'DELETE' });
+  showToast('Google Drive disconnected.');
+  loadDriveStatus();
+});
+
+$('#driveRefreshBtn').addEventListener('click', () => loadDriveFiles());
+$('#driveSearch').addEventListener('input', debounce(() => loadDriveFiles(), 350));
+
+$('#driveFilesTable').addEventListener('click', (e) => {
+  const btn = e.target.closest('.drive-pick');
+  if (!btn) return;
+  previewDrive({ source: 'gdrive', fileId: btn.dataset.id, filename: btn.dataset.name },
+    { file_id: btn.dataset.id });
+});
+
+$('#driveLinkBtn').addEventListener('click', () => {
+  const url = $('#driveLinkInput').value.trim();
+  if (!url) { driveError('Paste a Google Drive link first.'); return; }
+  previewDrive({ source: 'gdrive_link', url, filename: 'Drive file' }, { url });
+});
+
+// ---------- Imports log ----------
+const SOURCE_LABELS = { local: '💻 Local', gdrive: '☁️ Drive', gdrive_link: '🔗 Drive link' };
+const KIND_LABELS = { statement: 'Bank statement', receipt: 'Receipt' };
+
+async function loadImportsPage() {
+  const tbody = $('#importLogTable').querySelector('tbody');
+  tbody.innerHTML = `<tr><td class="loading-row" colspan="11"><span class="spinner"></span>Loading…</td></tr>`;
+  const params = new URLSearchParams({
+    kind: $('#importLogKind').value,
+    source: $('#importLogSource').value,
+    status: $('#importLogStatus').value,
+  });
+  if ($('#importLogSearch').value.trim()) params.set('q', $('#importLogSearch').value.trim());
+
+  const rows = await api(`/api/imports?${params}`).then((r) => r.json());
+  tbody.innerHTML = rows.map((r) => `
+    <tr class="import-row" data-id="${r.id}" title="Click for details">
+      <td class="muted" data-label="When">${r.created_at}</td>
+      <td data-label="File">${escapeHtml(r.filename) || '(unknown)'}</td>
+      <td data-label="Source"><span class="source-badge">${SOURCE_LABELS[r.source] || r.source}</span></td>
+      <td data-label="Type">${KIND_LABELS[r.kind] || r.kind}</td>
+      <td data-label="Account">${escapeHtml(r.account)}</td>
+      <td class="right" data-label="Records">${r.total}</td>
       <td class="right" data-label="Imported">${r.imported}</td>
       <td class="right" data-label="Skipped">${r.skipped}</td>
       <td class="right" data-label="Failed">${r.failed}</td>
-      <td class="muted" data-label="When">${r.created_at}</td>
-    </tr>`).join('') || `<tr><td colspan="7" class="table-empty">No imports yet</td></tr>`;
+      <td data-label="Status"><span class="status-badge status-${r.status}">${r.status}</span></td>
+      <td class="muted" data-label="By">${escapeHtml(r.user_email) || '—'}</td>
+    </tr>`).join('') || `<tr><td colspan="11" class="table-empty">No imports yet</td></tr>`;
 }
+
+['#importLogKind', '#importLogSource', '#importLogStatus'].forEach((sel) =>
+  $(sel).addEventListener('change', () => loadImportsPage()));
+$('#importLogSearch').addEventListener('input', debounce(() => loadImportsPage(), 300));
+
+// Clicking a row toggles a detail row underneath it with the mapping used and the
+// per-row rejections the server recorded.
+$('#importLogTable').addEventListener('click', async (e) => {
+  const tr = e.target.closest('.import-row');
+  if (!tr) return;
+  const existing = tr.nextElementSibling;
+  if (existing && existing.classList.contains('import-detail')) { existing.remove(); return; }
+  $$('.import-detail').forEach((el) => el.remove());
+
+  const detail = document.createElement('tr');
+  detail.className = 'import-detail';
+  detail.innerHTML = `<td colspan="11"><span class="spinner"></span>Loading details…</td>`;
+  tr.after(detail);
+
+  const res = await api(`/api/imports/${tr.dataset.id}`);
+  const d = await res.json();
+  if (!res.ok) { detail.innerHTML = `<td colspan="11" class="err">${d.error}</td>`; return; }
+
+  const parts = [];
+  if (d.mapping) {
+    const m = JSON.parse(d.mapping);
+    parts.push(`<p><strong>Columns used</strong> — date: <code>${escapeHtml(m.dateCol)}</code>,
+      description: <code>${escapeHtml(m.descCol) || '(none)'}</code>,
+      amount: <code>${escapeHtml(m.amountCol)}</code></p>`);
+  }
+  if (d.source_ref) parts.push(`<p class="muted">Source: ${escapeHtml(d.source_ref)}</p>`);
+  if (d.duration_ms != null) parts.push(`<p class="muted">Took ${(d.duration_ms / 1000).toFixed(2)}s</p>`);
+  if (d.error) parts.push(`<p class="err">✗ ${escapeHtml(d.error)}</p>`);
+
+  if (d.errors.length) {
+    parts.push(`<table class="mini-table"><thead><tr><th>Row</th><th>Why it was skipped</th></tr></thead>
+      <tbody>${d.errors.map((x) => `<tr>
+        <td>${x.row_num ?? ''}</td><td>${escapeHtml(x.reason)}</td>
+      </tr>`).join('')}</tbody></table>`);
+    if (d.failed > d.errors.length) {
+      parts.push(`<p class="muted">Showing the first ${d.errors.length} of ${d.failed} skipped rows.</p>`);
+    }
+  } else if (!d.error) {
+    parts.push('<p class="muted">No errors recorded for this import.</p>');
+  }
+
+  detail.innerHTML = `<td colspan="11"><div class="import-detail-body">${parts.join('')}</div></td>`;
+});
 
 // ---------- Accounts ----------
 async function loadBanks() {
@@ -739,7 +934,7 @@ async function extractReceipt(file) {
     const res = await api('/api/purchases/extract', { method: 'POST', body: fd });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error);
-    reviewState = { items: data.items, rawText: data.rawText, sourceType: data.sourceType };
+    reviewState = { items: data.items, rawText: data.rawText, sourceType: data.sourceType, filename: file.name };
     $('#reviewShopName').value = data.shopName || '';
     $('#reviewDate').value = data.date || '';
     $('#reviewTotal').value = data.total ?? '';
@@ -793,6 +988,7 @@ $('#reviewSaveBtn').addEventListener('click', async () => {
     items: reviewState.items,
     raw_text: reviewState.rawText,
     source_type: reviewState.sourceType,
+    filename: reviewState.filename,
   };
   const res = await api('/api/purchases', { method: 'POST',
     headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });

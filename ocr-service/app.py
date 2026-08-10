@@ -2,27 +2,29 @@
 
 Exposes a single endpoint: POST /ocr, multipart form field "file" = an image
 (PNG/JPEG/etc). Returns {"text": "<recognized text, one line per detected text
-line, in reading order>"}. Language is selectable via a "lang" form field
+region, in reading order>"}. Language is selectable via a "lang" form field
 (defaults to "en"); cashbud's receipt parser targets English and French
 receipts, so PaddleOCR readers are lazily created and cached per language.
 """
 
 import io
 
+import numpy as np
 from flask import Flask, request, jsonify
 from PIL import Image
 from paddleocr import PaddleOCR
 
 app = Flask(__name__)
 
-# PaddleOCR model init is expensive (loads weights from disk), so readers are
-# built once per language on first use and reused across requests.
+# PaddleOCR model init is expensive (downloads/loads several model weights),
+# so readers are built once per language on first use and reused across
+# requests.
 _readers = {}
 
 
 def get_reader(lang):
     if lang not in _readers:
-        _readers[lang] = PaddleOCR(use_angle_cls=True, lang=lang, show_log=False)
+        _readers[lang] = PaddleOCR(lang=lang)
     return _readers[lang]
 
 
@@ -36,21 +38,14 @@ def ocr():
         return jsonify({"error": f"Unsupported lang '{lang}'."}), 400
 
     try:
-        image = Image.open(io.BytesIO(request.files["file"].read())).convert("RGB")
+        image = np.array(Image.open(io.BytesIO(request.files["file"].read())).convert("RGB"))
     except Exception:
         return jsonify({"error": "Could not read the uploaded file as an image."}), 400
 
-    import numpy as np
-
     reader = get_reader(lang)
-    result = reader.ocr(np.array(image), cls=True)
-
     lines = []
-    for page in result or []:
-        for detection in page or []:
-            text = detection[1][0]
-            if text:
-                lines.append(text)
+    for page in reader.predict(image):
+        lines.extend(t for t in (page.get("rec_texts") or []) if t)
 
     return jsonify({"text": "\n".join(lines)})
 
